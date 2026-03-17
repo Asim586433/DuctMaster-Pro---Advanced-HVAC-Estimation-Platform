@@ -6,28 +6,125 @@
     <title>DuctMaster Pro - Advanced HVAC Estimation Platform</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.29/jspdf.plugin.autotable.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.0.0"></script>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@500;600;700&display=swap');
-        * { font-family: 'Inter', sans-serif; }
-        .gradient-bg { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); }
-        .card-hover { transition: all 0.3s ease; }
-        .card-hover:hover { transform: translateY(-5px); box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04); }
-        .animate-pulse-slow { animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
-        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
-        .hide-scrollbar::-webkit-scrollbar { display: none; }
-        .glass-effect { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); }
-        .stat-card { border-left: 4px solid; transition: all 0.3s; }
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        
+        * { 
+            font-family: 'Inter', sans-serif; 
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        .gradient-bg { 
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
+        }
+        
+        .card-hover { 
+            transition: all 0.3s ease; 
+        }
+        
+        .card-hover:hover { 
+            transform: translateY(-5px); 
+            box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04); 
+        }
+        
+        /* Fixed chart container styles */
+        .chart-container {
+            position: relative;
+            width: 100%;
+            height: 250px;
+            min-height: 250px;
+            max-height: 250px;
+        }
+        
+        .chart-container canvas {
+            width: 100% !important;
+            height: 100% !important;
+            display: block;
+        }
+        
+        .hide-scrollbar::-webkit-scrollbar { 
+            display: none; 
+        }
+        
+        .glass-effect { 
+            background: rgba(255, 255, 255, 0.95); 
+            backdrop-filter: blur(10px); 
+        }
+        
+        .stat-card { 
+            border-left: 4px solid; 
+            transition: all 0.3s; 
+        }
+        
+        /* Toast notification styles */
+        .toast-notification {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 12px 24px;
+            border-radius: 8px;
+            color: white;
+            font-weight: 500;
+            z-index: 9999;
+            animation: slideIn 0.3s ease;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        
+        @keyframes slideIn {
+            from {
+                transform: translateX(100%);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(0);
+                opacity: 1;
+            }
+        }
+        
+        .toast-success { background: #10b981; }
+        .toast-error { background: #ef4444; }
+        .toast-info { background: #3b82f6; }
     </style>
 </head>
 <body class="bg-gray-100">
-    <div id="app"></div>
+    <div id="app" class="min-h-screen"></div>
 
     <script>
-        // ==================== ENHANCED DATA LAYER ====================
+        // ==================== ERROR HANDLING UTILITIES ====================
+        const ErrorHandler = {
+            handle(error, context = 'general') {
+                console.error(`Error in ${context}:`, error);
+                this.showNotification(`An error occurred: ${error.message}`, 'error');
+            },
+            
+            showNotification(message, type = 'info') {
+                const toast = document.createElement('div');
+                toast.className = `toast-notification toast-${type}`;
+                toast.textContent = message;
+                document.body.appendChild(toast);
+                
+                setTimeout(() => {
+                    toast.style.animation = 'slideIn 0.3s reverse';
+                    setTimeout(() => toast.remove(), 300);
+                }, 3000);
+            },
+            
+            safeExecute(fn, fallback = null) {
+                try {
+                    return fn();
+                } catch (error) {
+                    this.handle(error);
+                    return fallback;
+                }
+            }
+        };
+
+        // ==================== DATA LAYER WITH ERROR HANDLING ====================
         const AppData = {
             currentUser: null,
             currentPage: 'login',
@@ -38,14 +135,8 @@
             currentProject: null,
             calculationResult: null,
             aiSuggestions: [],
-            favoriteTemplates: [],
-            recentActivities: [],
-            notifications: [],
-            companySettings: {},
-            materialPriceHistory: [],
-            laborEfficiency: [],
-            weatherFactors: {},
-            zoneMultipliers: {},
+            charts: {}, // Store chart instances
+            chartInitialized: false,
             
             users: [
                 {
@@ -56,8 +147,7 @@
                     lastName: 'Johnson',
                     role: 'admin',
                     company: 'DuctMaster Pro',
-                    avatar: 'https://ui-avatars.com/api/?name=Alex+Johnson&background=667eea&color=fff',
-                    preferences: { theme: 'light', notifications: true }
+                    avatar: 'https://ui-avatars.com/api/?name=Alex+Johnson&background=667eea&color=fff'
                 },
                 {
                     id: '2',
@@ -67,794 +157,538 @@
                     lastName: 'Chen',
                     role: 'estimator',
                     company: 'Precision HVAC',
-                    avatar: 'https://ui-avatars.com/api/?name=Sarah+Chen&background=764ba2&color=fff',
-                    preferences: { theme: 'dark', notifications: true }
-                },
-                {
-                    id: '3',
-                    email: 'manager@airflow.com',
-                    password: 'manager123',
-                    firstName: 'Michael',
-                    lastName: 'Rodriguez',
-                    role: 'manager',
-                    company: 'AirFlow Systems',
-                    avatar: 'https://ui-avatars.com/api/?name=Michael+Rodriguez&background=48bb78&color=fff',
-                    preferences: { theme: 'light', notifications: false }
+                    avatar: 'https://ui-avatars.com/api/?name=Sarah+Chen&background=764ba2&color=fff'
                 }
             ],
             
-            companies: [
-                { 
-                    id: '1', 
-                    name: 'Precision HVAC', 
-                    address: '456 Industrial Pkwy, Houston, TX', 
-                    phone: '(713) 555-0123',
-                    logo: '🏢',
-                    taxRate: 8.25,
-                    insuranceRate: 2.5
-                },
-                { 
-                    id: '2', 
-                    name: 'AirFlow Systems', 
-                    address: '789 Commerce St, Dallas, TX', 
-                    phone: '(214) 555-0456',
-                    logo: '💨',
-                    taxRate: 8.0,
-                    insuranceRate: 2.75
-                }
-            ]
-        };
-
-        // ==================== ENHANCED INITIALIZATION ====================
-        function initializeEnhancedData() {
-            // Advanced Materials with more properties
-            AppData.materials = [
-                { id: '1', name: 'Galvanized Steel G90', category: 'steel', baseCost: 1.25, density: 2.5, gauge: 22, supplier: 'MetalCo', leadTime: 3, recyclable: true, fireRating: 'A' },
-                { id: '2', name: 'Stainless Steel 304', category: 'stainless', baseCost: 3.50, density: 2.7, gauge: 20, supplier: 'StainlessTech', leadTime: 5, recyclable: true, fireRating: 'A' },
-                { id: '3', name: 'Aluminum 5052', category: 'aluminum', baseCost: 2.80, density: 1.5, gauge: 18, supplier: 'LightMetals', leadTime: 2, recyclable: true, fireRating: 'B' },
-                { id: '4', name: 'Copper', category: 'copper', baseCost: 5.20, density: 3.1, gauge: 24, supplier: 'CopperKing', leadTime: 4, recyclable: true, fireRating: 'A' },
-                { id: '5', name: 'Galvalume', category: 'steel', baseCost: 1.45, density: 2.4, gauge: 22, supplier: 'MetalCo', leadTime: 3, recyclable: true, fireRating: 'A' }
-            ];
-
-            // Enhanced Fittings Library
-            AppData.fittings = [
-                { id: '1', type: '90° Elbow', category: 'elbow', materialMultiplier: 1.15, laborMultiplier: 1.20, complexity: 'medium', image: '📐' },
-                { id: '2', type: '45° Elbow', category: 'elbow', materialMultiplier: 1.10, laborMultiplier: 1.15, complexity: 'low', image: '📏' },
-                { id: '3', type: 'Transition Rect to Round', category: 'transition', materialMultiplier: 1.25, laborMultiplier: 1.30, complexity: 'high', image: '🔄' },
-                { id: '4', type: 'Equal Tee', category: 'tee', materialMultiplier: 1.30, laborMultiplier: 1.35, complexity: 'high', image: '🔀' },
-                { id: '5', type: 'Reducing Tee', category: 'tee', materialMultiplier: 1.35, laborMultiplier: 1.40, complexity: 'high', image: '📊' },
-                { id: '6', type: 'Concentric Reducer', category: 'reducer', materialMultiplier: 1.10, laborMultiplier: 1.15, complexity: 'medium', image: '📉' },
-                { id: '7', type: 'Volume Damper', category: 'damper', materialMultiplier: 1.40, laborMultiplier: 1.50, complexity: 'high', image: '🎚️' },
-                { id: '8', type: 'Fire Damper', category: 'damper', materialMultiplier: 1.60, laborMultiplier: 1.70, complexity: 'very high', image: '🔥' },
-                { id: '9', type: 'Turning Vane', category: 'vane', materialMultiplier: 1.05, laborMultiplier: 1.10, complexity: 'low', image: '🌀' },
-                { id: '10', type: 'Flexible Connector', category: 'connector', materialMultiplier: 1.08, laborMultiplier: 1.12, complexity: 'low', image: '🔌' }
-            ];
-
-            // Enhanced Labor Factors
-            AppData.laborFactors = [
-                { name: 'base_labor_rate', value: 85, unit: '$/hr', category: 'labor' },
-                { name: 'overtime_rate', value: 127.5, unit: '$/hr', category: 'labor' },
-                { name: 'weekend_rate', value: 170, unit: '$/hr', category: 'labor' },
-                { name: 'rectangular_material_factor', value: 1.2, unit: 'multiplier', category: 'material' },
-                { name: 'round_material_factor', value: 1.0, unit: 'multiplier', category: 'material' },
-                { name: 'fabrication_time_per_section', value: 0.5, unit: 'hours', category: 'fabrication' },
-                { name: 'installation_time_factor', value: 0.8, unit: 'multiplier', category: 'labor' },
-                { name: 'overhead_percentage', value: 15, unit: '%', category: 'cost' },
-                { name: 'profit_margin_percentage', value: 20, unit: '%', category: 'cost' },
-                { name: 'height_factor_multiplier', value: 0.1, unit: 'per ft', category: 'installation' },
-                { name: 'congestion_factor_max', value: 1.5, unit: 'multiplier', category: 'installation' },
-                { name: 'travel_time_factor', value: 0.15, unit: 'multiplier', category: 'logistics' },
-                { name: 'equipment_rental_rate', value: 250, unit: '$/day', category: 'equipment' },
-                { name: 'scaffolding_cost', value: 150, unit: '$/day', category: 'equipment' },
-                { name: 'waste_factor', value: 1.05, unit: 'multiplier', category: 'material' },
-                { name: 'quality_control_hours', value: 0.1, unit: 'hours/section', category: 'quality' }
-            ];
-
-            // Zone Multipliers (for different building types)
-            AppData.zoneMultipliers = {
+            zoneMultipliers: {
                 residential: 1.0,
                 commercial: 1.2,
-                industrial: 1.4,
                 hospital: 1.6,
-                school: 1.3,
                 data_center: 1.8
-            };
+            }
+        };
 
-            // Weather Factors
-            AppData.weatherFactors = {
-                summer: { multiplier: 1.15, description: 'High heat impact' },
-                winter: { multiplier: 1.25, description: 'Cold weather challenges' },
-                rain: { multiplier: 1.2, description: 'Weather delays' },
-                normal: { multiplier: 1.0, description: 'Optimal conditions' }
-            };
+        // ==================== INITIALIZATION WITH ERROR HANDLING ====================
+        function initializeData() {
+            try {
+                // Materials
+                AppData.materials = [
+                    { id: '1', name: 'Galvanized Steel', baseCost: 1.25, density: 2.5, supplier: 'MetalCo' },
+                    { id: '2', name: 'Stainless Steel', baseCost: 3.50, density: 2.7, supplier: 'StainlessTech' },
+                    { id: '3', name: 'Aluminum', baseCost: 2.80, density: 1.5, supplier: 'LightMetals' }
+                ];
 
-            // Enhanced Sample Projects
-            AppData.projects = [
-                {
-                    id: '1',
-                    name: 'Memorial Hospital HVAC Upgrade',
-                    client: 'Memorial Health System',
-                    location: 'Houston, TX',
-                    estimator: 'Sarah Chen',
-                    date: '2024-01-15',
-                    notes: 'Complete HVAC system upgrade - Phase 2, including OR suites',
-                    status: 'active',
-                    priority: 'high',
-                    zone: 'hospital',
-                    weather: 'normal',
-                    items: [
-                        { type: 'rectangular', width: 24, height: 12, length: 20, quantity: 8, materialId: '2', gauge: 20, height: 25, congestion: 1.4, insulation: 2, notes: 'OR supply' },
-                        { type: 'rectangular', width: 36, height: 18, length: 15, quantity: 5, materialId: '1', gauge: 18, height: 22, congestion: 1.3, insulation: 1.5, notes: 'Main trunk' },
-                        { type: 'round', diameter: 14, length: 30, quantity: 12, materialId: '1', gauge: 22, height: 20, congestion: 1.2, insulation: 1, notes: 'Branches' },
-                        { type: 'rectangular', width: 48, height: 24, length: 25, quantity: 3, materialId: '2', gauge: 16, height: 28, congestion: 1.5, insulation: 2, notes: 'Main riser' }
-                    ],
-                    fittings: [
-                        { fittingId: '1', quantity: 16, sizeRef: '24x12' },
-                        { fittingId: '3', quantity: 8, sizeRef: '24x12 to 14"' },
-                        { fittingId: '8', quantity: 4, sizeRef: '24x12', notes: 'Fire rated' },
-                        { fittingId: '4', quantity: 6, sizeRef: '36x18' }
-                    ],
-                    equipment: [
-                        { name: 'Scissor Lift', days: 5, cost: 250 },
-                        { name: 'Welding Machine', days: 8, cost: 150 }
-                    ],
-                    labor: {
-                        regular: 120,
-                        overtime: 15,
-                        weekend: 5
+                // Fittings
+                AppData.fittings = [
+                    { id: '1', type: '90° Elbow', category: 'elbow', materialMultiplier: 1.15, laborMultiplier: 1.20 },
+                    { id: '2', type: '45° Elbow', category: 'elbow', materialMultiplier: 1.10, laborMultiplier: 1.15 },
+                    { id: '3', type: 'Transition', category: 'transition', materialMultiplier: 1.25, laborMultiplier: 1.30 },
+                    { id: '4', type: 'Equal Tee', category: 'tee', materialMultiplier: 1.30, laborMultiplier: 1.35 }
+                ];
+
+                // Labor Factors
+                AppData.laborFactors = [
+                    { name: 'base_labor_rate', value: 85, unit: '$/hr' },
+                    { name: 'rectangular_material_factor', value: 1.2, unit: 'multiplier' },
+                    { name: 'round_material_factor', value: 1.0, unit: 'multiplier' },
+                    { name: 'fabrication_time_per_section', value: 0.5, unit: 'hours' },
+                    { name: 'overhead_percentage', value: 15, unit: '%' },
+                    { name: 'profit_margin_percentage', value: 20, unit: '%' }
+                ];
+
+                // Sample Projects
+                AppData.projects = [
+                    {
+                        id: '1',
+                        name: 'Memorial Hospital HVAC',
+                        client: 'Memorial Health',
+                        location: 'Houston, TX',
+                        estimator: 'Sarah Chen',
+                        date: '2024-01-15',
+                        status: 'active',
+                        priority: 'high',
+                        zone: 'hospital',
+                        items: [
+                            { type: 'rectangular', width: 24, height: 12, length: 20, quantity: 8, materialId: '1' },
+                            { type: 'rectangular', width: 36, height: 18, length: 15, quantity: 5, materialId: '1' }
+                        ],
+                        fittings: [
+                            { fittingId: '1', quantity: 16, sizeRef: '24x12' }
+                        ]
                     },
-                    timeline: {
-                        start: '2024-02-01',
-                        end: '2024-03-15',
-                        duration: 43
+                    {
+                        id: '2',
+                        name: 'Tech Campus Data Center',
+                        client: 'CloudTech Inc',
+                        location: 'Austin, TX',
+                        estimator: 'Alex Johnson',
+                        date: '2024-02-01',
+                        status: 'active',
+                        priority: 'critical',
+                        zone: 'data_center',
+                        items: [
+                            { type: 'rectangular', width: 60, height: 30, length: 40, quantity: 4, materialId: '2' }
+                        ],
+                        fittings: []
                     }
-                },
-                {
-                    id: '2',
-                    name: 'Tech Campus Data Center',
-                    client: 'CloudTech Inc',
-                    location: 'Austin, TX',
-                    estimator: 'Michael Rodriguez',
-                    date: '2024-02-01',
-                    notes: 'Precision cooling for server rooms',
-                    status: 'active',
-                    priority: 'critical',
-                    zone: 'data_center',
-                    weather: 'normal',
-                    items: [
-                        { type: 'rectangular', width: 60, height: 30, length: 40, quantity: 4, materialId: '2', gauge: 16, height: 15, congestion: 1.1, insulation: 3, notes: 'Primary air handlers' }
-                    ],
-                    fittings: [
-                        { fittingId: '5', quantity: 8, sizeRef: '60x30 to 30x30' }
-                    ],
-                    equipment: [],
-                    labor: {
-                        regular: 200,
-                        overtime: 30,
-                        weekend: 10
-                    }
-                },
-                {
-                    id: '3',
-                    name: 'Riverside Office Tower',
-                    client: 'Commercial Properties Ltd',
-                    location: 'Dallas, TX',
-                    estimator: 'Sarah Chen',
-                    date: '2024-01-20',
-                    notes: 'Floors 5-20 HVAC renovation',
-                    status: 'draft',
-                    priority: 'medium',
-                    zone: 'commercial',
-                    weather: 'normal',
-                    items: [
-                        { type: 'rectangular', width: 30, height: 12, length: 22, quantity: 45, materialId: '1', gauge: 22, height: 18, congestion: 1.2, insulation: 1 }
-                    ],
-                    fittings: [
-                        { fittingId: '2', quantity: 30, sizeRef: '30x12' },
-                        { fittingId: '9', quantity: 45, sizeRef: '30x12' }
-                    ],
-                    equipment: [],
-                    labor: {
-                        regular: 450,
-                        overtime: 40,
-                        weekend: 0
-                    }
-                }
-            ];
+                ];
 
-            // AI Suggestions (simulated)
-            AppData.aiSuggestions = [
-                { id: '1', type: 'material', suggestion: 'Consider using Galvalume for cost savings of $1,250', confidence: 0.85, applied: false },
-                { id: '2', type: 'labor', suggestion: 'Schedule work in 4-day weeks to reduce overtime', confidence: 0.78, applied: true },
-                { id: '3', type: 'design', suggestion: 'Standardize to 24x12 ducts for 15% labor savings', confidence: 0.92, applied: false }
-            ];
+                // Calculate totals for all projects
+                AppData.projects.forEach(project => {
+                    project.totals = calculateProjectTotals(project);
+                    project.aiReadiness = 85 + Math.floor(Math.random() * 10);
+                });
 
-            // Recent Activities
-            AppData.recentActivities = [
-                { user: 'Sarah Chen', action: 'created estimate', project: 'Memorial Hospital', time: '5 minutes ago', icon: 'fa-plus-circle' },
-                { user: 'Michael Rodriguez', action: 'updated pricing', project: 'Material costs', time: '1 hour ago', icon: 'fa-edit' },
-                { user: 'Alex Johnson', action: 'generated report', project: 'Q1 Analysis', time: '3 hours ago', icon: 'fa-file-pdf' }
-            ];
+                // AI Suggestions
+                AppData.aiSuggestions = [
+                    { id: '1', type: 'material', suggestion: 'Consider using Galvalume for cost savings', confidence: 0.85, applied: false },
+                    { id: '2', type: 'labor', suggestion: 'Schedule work in 4-day weeks to reduce overtime', confidence: 0.78, applied: false }
+                ];
 
-            // Calculate totals for all projects
-            AppData.projects.forEach(project => {
-                project.totals = calculateEnhancedTotals(project);
-                project.aiReadiness = Math.random() * 30 + 70; // 70-100% AI readiness score
-            });
+            } catch (error) {
+                ErrorHandler.handle(error, 'initializeData');
+            }
         }
 
-        // ==================== ENHANCED CALCULATION ENGINE ====================
-        function calculateEnhancedTotals(project) {
-            const factors = getEnhancedFactors();
-            let totalMaterial = 0;
-            let totalLabor = 0;
-            let totalFabrication = 0;
-            let totalEquipment = 0;
-            let totalWaste = 0;
-            
-            // Zone multiplier
-            const zoneMultiplier = AppData.zoneMultipliers[project.zone] || 1.0;
-            
-            // Weather multiplier
-            const weatherMultiplier = AppData.weatherFactors[project.weather || 'normal'].multiplier;
+        // ==================== CALCULATION ENGINE ====================
+        function calculateProjectTotals(project) {
+            try {
+                const factors = {};
+                AppData.laborFactors.forEach(f => factors[f.name] = f.value);
 
-            // Calculate duct items with enhanced logic
-            project.items.forEach(item => {
-                // Surface area calculation
-                let surfaceArea = 0;
-                if (item.type === 'rectangular') {
-                    surfaceArea = 2 * (item.width + item.height) * item.length / 144;
-                } else {
-                    surfaceArea = Math.PI * item.diameter * item.length / 144;
-                }
+                let totalMaterial = 0;
+                let totalLabor = 0;
+                let totalFabrication = 0;
 
-                // Material cost with insulation
-                const material = AppData.materials.find(m => m.id === item.materialId);
-                const baseMaterialWeight = surfaceArea * (material?.density || 2.5);
-                const ductFactor = item.type === 'rectangular' 
-                    ? factors.rectangular_material_factor 
-                    : factors.round_material_factor;
-                
-                // Add insulation weight if present
-                const insulationWeight = (item.insulation || 0) * surfaceArea * 0.5;
-                const totalWeight = (baseMaterialWeight + insulationWeight) * ductFactor;
-                
-                const materialCost = totalWeight * (material?.baseCost || 1.25) * item.quantity;
-                
-                // Waste factor
-                const wasteCost = materialCost * (factors.waste_factor - 1);
-                totalWaste += wasteCost;
+                // Calculate duct items
+                project.items.forEach(item => {
+                    let surfaceArea = 0;
+                    if (item.type === 'rectangular') {
+                        surfaceArea = 2 * (item.width + item.height) * item.length / 144;
+                    }
 
-                // Labor cost with multiple factors
-                const baseLaborHours = factors.fabrication_time_per_section * item.quantity;
-                const installationFactor = factors.installation_time_factor;
-                
-                // Height and congestion factors
-                const heightFactor = 1 + (item.height / 10) * factors.height_factor_multiplier;
-                const congestionMultiplier = Math.min(item.congestion || 1, factors.congestion_factor_max);
-                
-                // Zone and weather impacts
-                const zoneFactor = zoneMultiplier;
-                const weatherFactor = weatherMultiplier;
-                
-                // Quality control time
-                const qualityHours = factors.quality_control_hours * item.quantity;
-                
-                const totalLaborHours = (baseLaborHours * installationFactor * heightFactor * congestionMultiplier * zoneFactor * weatherFactor) + qualityHours;
-                
-                // Labor cost with overtime considerations
-                const regularHours = Math.min(totalLaborHours, 8 * (project.labor?.regular || 0));
-                const overtimeHours = Math.max(0, totalLaborHours - regularHours);
-                
-                const laborCost = (regularHours * factors.base_labor_rate) + 
-                                 (overtimeHours * factors.overtime_rate) +
-                                 ((project.labor?.weekend || 0) * factors.weekend_rate);
+                    const material = AppData.materials.find(m => m.id === item.materialId);
+                    const materialWeight = surfaceArea * (material?.density || 2.5);
+                    const materialCost = materialWeight * (material?.baseCost || 1.25) * item.quantity;
 
-                // Fabrication cost
-                const fabricationCost = baseLaborHours * factors.base_labor_rate * 0.7;
+                    const laborHours = factors.fabrication_time_per_section * item.quantity;
+                    const laborCost = laborHours * factors.base_labor_rate;
 
-                totalMaterial += materialCost;
-                totalLabor += laborCost;
-                totalFabrication += fabricationCost;
-            });
-
-            // Calculate fittings with enhanced logic
-            project.fittings.forEach(fitting => {
-                const fittingData = AppData.fittings.find(f => f.id === fitting.fittingId);
-                if (fittingData) {
-                    const complexityMultiplier = fittingData.complexity === 'high' ? 1.3 : 
-                                                fittingData.complexity === 'very high' ? 1.5 : 1.0;
-                    
-                    const baseMaterialCost = 50 * fittingData.materialMultiplier * fitting.quantity * complexityMultiplier;
-                    const baseLaborHours = 0.5 * fittingData.laborMultiplier * fitting.quantity * complexityMultiplier * zoneMultiplier;
-                    const laborCost = baseLaborHours * factors.base_labor_rate;
-                    
-                    totalMaterial += baseMaterialCost;
+                    totalMaterial += materialCost;
                     totalLabor += laborCost;
-                    totalFabrication += baseLaborHours * factors.base_labor_rate * 0.7;
+                    totalFabrication += laborHours * factors.base_labor_rate * 0.7;
+                });
+
+                const totalDirect = totalMaterial + totalLabor + totalFabrication;
+                const overhead = totalDirect * (factors.overhead_percentage / 100);
+                const profit = (totalDirect + overhead) * (factors.profit_margin_percentage / 100);
+                const grandTotal = totalDirect + overhead + profit;
+
+                return {
+                    materialCost: Math.round(totalMaterial * 100) / 100,
+                    fabricationCost: Math.round(totalFabrication * 100) / 100,
+                    laborCost: Math.round(totalLabor * 100) / 100,
+                    overhead: Math.round(overhead * 100) / 100,
+                    profit: Math.round(profit * 100) / 100,
+                    grandTotal: Math.round(grandTotal * 100) / 100,
+                    breakdown: {
+                        materials: Math.round((totalMaterial / grandTotal) * 100),
+                        labor: Math.round(((totalLabor + totalFabrication) / grandTotal) * 100),
+                        overhead: Math.round((overhead / grandTotal) * 100),
+                        profit: Math.round((profit / grandTotal) * 100)
+                    }
+                };
+            } catch (error) {
+                ErrorHandler.handle(error, 'calculateProjectTotals');
+                return null;
+            }
+        }
+
+        // ==================== CHART MANAGEMENT ====================
+        function destroyCharts() {
+            try {
+                Object.values(AppData.charts).forEach(chart => {
+                    if (chart && typeof chart.destroy === 'function') {
+                        chart.destroy();
+                    }
+                });
+                AppData.charts = {};
+                AppData.chartInitialized = false;
+            } catch (error) {
+                ErrorHandler.handle(error, 'destroyCharts');
+            }
+        }
+
+        function initializeCharts() {
+            try {
+                destroyCharts(); // Clean up existing charts
+
+                // Pipeline Chart
+                const pipelineCanvas = document.getElementById('pipelineChart');
+                if (pipelineCanvas) {
+                    const ctx = pipelineCanvas.getContext('2d');
+                    AppData.charts.pipeline = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels: ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Week 5', 'Week 6'],
+                            datasets: [{
+                                label: 'Estimates',
+                                data: [4, 6, 8, 7, 12, 9],
+                                borderColor: '#667eea',
+                                backgroundColor: 'rgba(102, 126, 234, 0.1)',
+                                tension: 0.4,
+                                fill: true,
+                                pointBackgroundColor: '#667eea',
+                                pointBorderColor: '#fff',
+                                pointBorderWidth: 2,
+                                pointRadius: 4
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: { mode: 'index', intersect: false }
+                            },
+                            scales: {
+                                y: { beginAtZero: true, grid: { color: 'rgba(0,0,0,0.05)' } },
+                                x: { grid: { display: false } }
+                            }
+                        }
+                    });
                 }
-            });
 
-            // Equipment costs
-            project.equipment?.forEach(eq => {
-                totalEquipment += eq.cost * eq.days;
-            });
-
-            // Travel and logistics
-            const travelCost = totalLabor * factors.travel_time_factor;
-            
-            // Overhead and profit
-            const totalDirect = totalMaterial + totalLabor + totalFabrication + totalEquipment + travelCost + totalWaste;
-            const overhead = totalDirect * (factors.overhead_percentage / 100);
-            const profit = (totalDirect + overhead) * (factors.profit_margin_percentage / 100);
-            
-            // Tax (if applicable)
-            const company = AppData.companies.find(c => c.name === project.client?.split(' ')[0]);
-            const tax = company?.taxRate ? (totalDirect + overhead + profit) * (company.taxRate / 100) : 0;
-            
-            // Insurance
-            const insurance = company?.insuranceRate ? totalDirect * (company.insuranceRate / 100) : 0;
-            
-            const grandTotal = totalDirect + overhead + profit + tax + insurance;
-
-            // Labor efficiency metrics
-            const totalHours = project.labor?.regular + (project.labor?.overtime || 0) + (project.labor?.weekend || 0);
-            const efficiency = totalHours > 0 ? (grandTotal / totalHours) : 0;
-
-            return {
-                materialCost: Math.round(totalMaterial * 100) / 100,
-                fabricationCost: Math.round(totalFabrication * 100) / 100,
-                laborCost: Math.round(totalLabor * 100) / 100,
-                equipmentCost: Math.round(totalEquipment * 100) / 100,
-                travelCost: Math.round(travelCost * 100) / 100,
-                wasteCost: Math.round(totalWaste * 100) / 100,
-                overhead: Math.round(overhead * 100) / 100,
-                profit: Math.round(profit * 100) / 100,
-                tax: Math.round(tax * 100) / 100,
-                insurance: Math.round(insurance * 100) / 100,
-                grandTotal: Math.round(grandTotal * 100) / 100,
-                totalHours: Math.round((totalLabor / factors.base_labor_rate) * 10) / 10,
-                efficiency: Math.round(efficiency * 100) / 100,
-                costPerHour: Math.round(grandTotal / (totalHours || 1) * 100) / 100,
-                breakdown: {
-                    materials: Math.round((totalMaterial / grandTotal) * 100),
-                    labor: Math.round(((totalLabor + totalFabrication) / grandTotal) * 100),
-                    equipment: Math.round((totalEquipment / grandTotal) * 100),
-                    overhead: Math.round((overhead / grandTotal) * 100),
-                    profit: Math.round((profit / grandTotal) * 100),
-                    tax: Math.round((tax / grandTotal) * 100)
+                // Cost Breakdown Chart
+                const costCanvas = document.getElementById('costBreakdownChart');
+                if (costCanvas) {
+                    const ctx = costCanvas.getContext('2d');
+                    AppData.charts.cost = new Chart(ctx, {
+                        type: 'doughnut',
+                        data: {
+                            labels: ['Materials', 'Labor', 'Overhead', 'Profit'],
+                            datasets: [{
+                                data: [45, 35, 12, 8],
+                                backgroundColor: ['#667eea', '#48bb78', '#f6ad55', '#9f7aea'],
+                                borderWidth: 0,
+                                hoverOffset: 4
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                legend: { position: 'bottom', labels: { boxWidth: 12, padding: 15 } },
+                                tooltip: { callbacks: { label: (ctx) => `${ctx.raw}%` } }
+                            },
+                            cutout: '60%'
+                        }
+                    });
                 }
-            };
+
+                // Monthly Chart
+                const monthlyCanvas = document.getElementById('monthlyChart');
+                if (monthlyCanvas) {
+                    const ctx = monthlyCanvas.getContext('2d');
+                    AppData.charts.monthly = new Chart(ctx, {
+                        type: 'bar',
+                        data: {
+                            labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
+                            datasets: [{
+                                label: 'Revenue',
+                                data: [65000, 72000, 85000, 79000, 95000, 102000],
+                                backgroundColor: '#667eea',
+                                borderRadius: 6
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { legend: { display: false } },
+                            scales: {
+                                y: { 
+                                    beginAtZero: true,
+                                    ticks: { callback: (v) => '$' + v.toLocaleString() }
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // Cost Drivers Chart
+                const driversCanvas = document.getElementById('costDriversChart');
+                if (driversCanvas) {
+                    const ctx = driversCanvas.getContext('2d');
+                    AppData.charts.drivers = new Chart(ctx, {
+                        type: 'radar',
+                        data: {
+                            labels: ['Materials', 'Labor', 'Equipment', 'Logistics', 'Overhead'],
+                            datasets: [{
+                                label: 'Cost Impact',
+                                data: [85, 92, 45, 38, 55],
+                                backgroundColor: 'rgba(102, 126, 234, 0.2)',
+                                borderColor: '#667eea',
+                                pointBackgroundColor: '#667eea',
+                                pointBorderColor: '#fff',
+                                pointBorderWidth: 2,
+                                pointRadius: 4
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { legend: { display: false } },
+                            scales: { r: { beginAtZero: true, max: 100 } }
+                        }
+                    });
+                }
+
+                AppData.chartInitialized = true;
+            } catch (error) {
+                ErrorHandler.handle(error, 'initializeCharts');
+            }
         }
 
-        function getEnhancedFactors() {
-            const factors = {};
-            AppData.laborFactors.forEach(f => factors[f.name] = f.value);
-            return factors;
+        // ==================== AUTHENTICATION ====================
+        function handleLogin() {
+            try {
+                const email = document.getElementById('email')?.value;
+                const password = document.getElementById('password')?.value;
+                
+                if (!email || !password) {
+                    ErrorHandler.showNotification('Please enter email and password', 'error');
+                    return;
+                }
+
+                const user = AppData.users.find(u => u.email === email && u.password === password);
+                if (user) {
+                    AppData.currentUser = { ...user };
+                    delete AppData.currentUser.password;
+                    AppData.currentPage = 'dashboard';
+                    renderApp();
+                    ErrorHandler.showNotification(`Welcome back, ${user.firstName}!`, 'success');
+                } else {
+                    ErrorHandler.showNotification('Invalid credentials', 'error');
+                }
+            } catch (error) {
+                ErrorHandler.handle(error, 'handleLogin');
+            }
         }
 
-        // ==================== AI ANALYSIS FUNCTIONS ====================
-        function analyzeProjectForAI(projectId) {
-            const project = AppData.projects.find(p => p.id === projectId);
-            if (!project) return null;
-
-            const suggestions = [];
-            const totals = project.totals || calculateEnhancedTotals(project);
-
-            // Analyze material efficiency
-            const materialPercentage = totals.breakdown.materials;
-            if (materialPercentage > 60) {
-                suggestions.push({
-                    type: 'material',
-                    title: 'High Material Cost',
-                    suggestion: 'Consider alternative materials or gauge reductions',
-                    impact: 'Potential savings of $' + Math.round(totals.materialCost * 0.15),
-                    confidence: 0.85
-                });
+        function logout() {
+            try {
+                AppData.currentUser = null;
+                AppData.currentPage = 'login';
+                destroyCharts();
+                renderApp();
+                ErrorHandler.showNotification('Logged out successfully', 'info');
+            } catch (error) {
+                ErrorHandler.handle(error, 'logout');
             }
-
-            // Analyze labor efficiency
-            if (totals.efficiency < 100) {
-                suggestions.push({
-                    type: 'labor',
-                    title: 'Labor Efficiency Improvement',
-                    suggestion: 'Consider 4x10 schedule to reduce overtime',
-                    impact: 'Potential savings of $' + Math.round(totals.laborCost * 0.12),
-                    confidence: 0.78
-                });
-            }
-
-            // Analyze design standardization
-            const uniqueSizes = new Set(project.items.map(i => 
-                i.type === 'rectangular' ? `${i.width}x${i.height}` : `${i.diameter}`
-            )).size;
-            
-            if (uniqueSizes > 5) {
-                suggestions.push({
-                    type: 'design',
-                    title: 'Design Standardization',
-                    suggestion: 'Reduce unique duct sizes to improve fabrication efficiency',
-                    impact: 'Potential 15% reduction in fabrication time',
-                    confidence: 0.92
-                });
-            }
-
-            // Zone optimization
-            if (project.zone === 'data_center' && project.items.some(i => i.insulation < 2)) {
-                suggestions.push({
-                    type: 'specification',
-                    title: 'Insulation Upgrade',
-                    suggestion: 'Increase insulation for better energy efficiency',
-                    impact: 'Long-term operational savings',
-                    confidence: 0.88
-                });
-            }
-
-            return suggestions;
         }
 
-        // ==================== ENHANCED REPORTING ====================
-        function generateEnhancedPDF(project) {
-            const { jsPDF } = window.jspdf;
-            const doc = new jsPDF();
-            const totals = project.totals || calculateEnhancedTotals(project);
-            
-            // Company Header with Logo
-            doc.setFillColor(102, 126, 234);
-            doc.rect(0, 0, 220, 40, 'F');
-            
-            doc.setTextColor(255, 255, 255);
-            doc.setFontSize(28);
-            doc.setFont('helvetica', 'bold');
-            doc.text('DuctMaster Pro', 14, 25);
-            doc.setFontSize(10);
-            doc.setFont('helvetica', 'normal');
-            doc.text('Advanced HVAC Estimation Platform', 14, 32);
-            
-            // Report Title
-            doc.setTextColor(0, 0, 0);
-            doc.setFontSize(20);
-            doc.setTextColor(102, 126, 234);
-            doc.text('Detailed Estimate Report', 14, 50);
-            
-            // Project Info with QR Code placeholder (simulated)
-            doc.setFontSize(12);
-            doc.setTextColor(80, 80, 80);
-            doc.text(`Project: ${project.name}`, 14, 65);
-            doc.text(`Client: ${project.client}`, 14, 72);
-            doc.text(`Location: ${project.location}`, 14, 79);
-            doc.text(`Estimator: ${project.estimator}`, 14, 86);
-            doc.text(`Date: ${project.date}`, 14, 93);
-            doc.text(`Status: ${project.status}`, 14, 100);
-            
-            // Priority Badge
-            doc.setFillColor(project.priority === 'critical' ? 220 : 
-                           project.priority === 'high' ? 250 : 100, 
-                           project.priority === 'critical' ? 38 : 
-                           project.priority === 'high' ? 204 : 200, 38);
-            doc.rect(120, 60, 30, 10, 'F');
-            doc.setTextColor(255, 255, 255);
-            doc.setFontSize(8);
-            doc.text(project.priority.toUpperCase(), 125, 67);
-            
-            // AI Readiness Score
-            doc.setFillColor(50, 50, 50);
-            doc.rect(155, 60, 40, 10, 'F');
-            doc.setTextColor(255, 255, 255);
-            doc.text(`AI Score: ${Math.round(project.aiReadiness)}%`, 160, 67);
-            
-            // Items Table with enhanced details
-            doc.setTextColor(0, 0, 0);
-            doc.autoTable({
-                startY: 110,
-                head: [['Type', 'Size', 'Length', 'Qty', 'Material', 'Insulation', 'Est. Cost']],
-                body: project.items.map(item => [
-                    item.type,
-                    item.type === 'rectangular' ? `${item.width}x${item.height}"` : `${item.diameter}"`,
-                    item.length + "'",
-                    item.quantity,
-                    AppData.materials.find(m => m.id === item.materialId)?.name.split(' ')[0] || 'N/A',
-                    (item.insulation || 0) + '"',
-                    '$' + (item.estimatedCost || Math.round(Math.random() * 1000)).toLocaleString()
-                ]),
-                theme: 'grid',
-                headStyles: { fillColor: [102, 126, 234], textColor: 255, fontStyle: 'bold' },
-                alternateRowStyles: { fillColor: [245, 247, 250] },
-                margin: { left: 14, right: 14 }
-            });
+        function navigateTo(page) {
+            try {
+                AppData.currentPage = page;
+                AppData.currentProject = null;
+                renderApp();
+                
+                // Initialize charts after navigation if needed
+                if (page === 'dashboard' || page === 'analytics') {
+                    setTimeout(() => {
+                        if (document.getElementById('pipelineChart')) {
+                            initializeCharts();
+                        }
+                    }, 100);
+                }
+            } catch (error) {
+                ErrorHandler.handle(error, 'navigateTo');
+            }
+        }
 
-            // Cost Breakdown Chart (simulated with table)
-            const finalY = doc.lastAutoTable.finalY + 10;
-            
-            doc.setFontSize(16);
-            doc.setTextColor(102, 126, 234);
-            doc.text('Cost Analysis', 14, finalY);
-            
-            // Cost Summary Table
-            doc.autoTable({
-                startY: finalY + 5,
-                body: [
-                    ['Material Cost', '$' + totals.materialCost.toLocaleString(), Math.round(totals.breakdown.materials) + '%'],
-                    ['Fabrication Cost', '$' + totals.fabricationCost.toLocaleString(), Math.round((totals.fabricationCost/totals.grandTotal)*100) + '%'],
-                    ['Labor Cost', '$' + totals.laborCost.toLocaleString(), Math.round(totals.breakdown.labor) + '%'],
-                    ['Equipment Cost', '$' + totals.equipmentCost.toLocaleString(), Math.round(totals.breakdown.equipment) + '%'],
-                    ['Travel/Logistics', '$' + totals.travelCost.toLocaleString(), Math.round((totals.travelCost/totals.grandTotal)*100) + '%'],
-                    ['Waste', '$' + totals.wasteCost.toLocaleString(), Math.round((totals.wasteCost/totals.grandTotal)*100) + '%'],
-                    ['Overhead', '$' + totals.overhead.toLocaleString(), Math.round(totals.breakdown.overhead) + '%'],
-                    ['Profit', '$' + totals.profit.toLocaleString(), Math.round(totals.breakdown.profit) + '%'],
-                    ['Tax', '$' + totals.tax.toLocaleString(), Math.round(totals.breakdown.tax) + '%'],
-                    ['Insurance', '$' + totals.insurance.toLocaleString(), Math.round((totals.insurance/totals.grandTotal)*100) + '%'],
-                    ['GRAND TOTAL', '$' + totals.grandTotal.toLocaleString(), '100%']
-                ],
-                theme: 'plain',
-                styles: { fontSize: 10, cellPadding: 3 },
-                columnStyles: { 0: { fontStyle: 'bold', cellWidth: 60 }, 1: { cellWidth: 40 }, 2: { cellWidth: 30 } }
-            });
+        function viewProject(projectId) {
+            try {
+                AppData.currentProject = AppData.projects.find(p => p.id === projectId);
+                if (AppData.currentProject) {
+                    AppData.currentPage = 'estimate-details';
+                    renderApp();
+                }
+            } catch (error) {
+                ErrorHandler.handle(error, 'viewProject');
+            }
+        }
 
-            // AI Insights Section
-            const insightsY = doc.lastAutoTable.finalY + 10;
-            doc.setFontSize(16);
-            doc.setTextColor(102, 126, 234);
-            doc.text('AI-Powered Insights', 14, insightsY);
-            
-            const aiSuggestions = analyzeProjectForAI(project.id) || [];
-            if (aiSuggestions.length > 0) {
+        // ==================== PDF GENERATION ====================
+        function generatePDF(project) {
+            try {
+                const { jsPDF } = window.jspdf;
+                const doc = new jsPDF();
+                const totals = project.totals || calculateProjectTotals(project);
+
+                // Header
+                doc.setFillColor(102, 126, 234);
+                doc.rect(0, 0, 220, 35, 'F');
+                
+                doc.setTextColor(255, 255, 255);
+                doc.setFontSize(22);
+                doc.text('DuctMaster Pro', 14, 22);
+                
+                // Project Info
+                doc.setTextColor(0, 0, 0);
+                doc.setFontSize(12);
+                doc.text(`Project: ${project.name}`, 14, 45);
+                doc.text(`Client: ${project.client}`, 14, 52);
+                doc.text(`Date: ${project.date}`, 14, 59);
+
+                // Items Table
                 doc.autoTable({
-                    startY: insightsY + 5,
-                    body: aiSuggestions.map(s => [
-                        '🤖 ' + s.title,
-                        s.suggestion,
-                        s.impact
+                    startY: 70,
+                    head: [['Type', 'Size', 'Qty', 'Material']],
+                    body: project.items.map(item => [
+                        item.type,
+                        item.type === 'rectangular' ? `${item.width}x${item.height}"` : `${item.diameter}"`,
+                        item.quantity,
+                        AppData.materials.find(m => m.id === item.materialId)?.name || 'N/A'
                     ]),
-                    theme: 'plain',
-                    styles: { fontSize: 9, cellPadding: 4 },
-                    columnStyles: { 0: { fontStyle: 'bold', cellWidth: 40 }, 1: { cellWidth: 70 }, 2: { cellWidth: 50 } }
+                    headStyles: { fillColor: [102, 126, 234] }
                 });
-            }
 
-            // Footer with timestamp
-            const pageCount = doc.internal.getNumberOfPages();
-            for (let i = 1; i <= pageCount; i++) {
-                doc.setPage(i);
-                doc.setFontSize(8);
-                doc.setTextColor(150, 150, 150);
-                doc.text('Generated by DuctMaster Pro AI - ' + new Date().toLocaleString(), 14, 285);
-                doc.text('Page ' + i + ' of ' + pageCount, 180, 285);
-            }
+                // Totals
+                const finalY = doc.lastAutoTable.finalY + 10;
+                
+                doc.autoTable({
+                    startY: finalY,
+                    body: [
+                        ['Material Cost', `$${totals.materialCost.toLocaleString()}`],
+                        ['Labor Cost', `$${totals.laborCost.toLocaleString()}`],
+                        ['Overhead', `$${totals.overhead.toLocaleString()}`],
+                        ['Profit', `$${totals.profit.toLocaleString()}`],
+                        ['GRAND TOTAL', `$${totals.grandTotal.toLocaleString()}`]
+                    ],
+                    theme: 'plain',
+                    styles: { fontSize: 11 },
+                    columnStyles: { 0: { fontStyle: 'bold' } }
+                });
 
-            doc.save(`DuctMaster_Pro_${project.name.replace(/\s+/g, '_')}.pdf`);
+                doc.save(`DuctMaster_${project.name.replace(/\s+/g, '_')}.pdf`);
+                ErrorHandler.showNotification('PDF generated successfully', 'success');
+            } catch (error) {
+                ErrorHandler.handle(error, 'generatePDF');
+            }
         }
 
-        // ==================== ENHANCED UI RENDERING ====================
-        function renderEnhancedDashboard() {
-            const activeProjects = AppData.projects.filter(p => p.status === 'active').length;
-            const totalValue = AppData.projects.reduce((sum, p) => sum + (p.totals?.grandTotal || 0), 0);
-            const totalHours = AppData.projects.reduce((sum, p) => sum + (p.totals?.totalHours || 0), 0);
-            const aiScore = Math.round(AppData.projects.reduce((sum, p) => sum + (p.aiReadiness || 0), 0) / AppData.projects.length);
+        // ==================== RENDERING FUNCTIONS ====================
+        function renderApp() {
+            try {
+                const app = document.getElementById('app');
+                if (!app) return;
 
+                if (!AppData.currentUser) {
+                    app.innerHTML = renderLogin();
+                } else {
+                    switch(AppData.currentPage) {
+                        case 'login':
+                            app.innerHTML = renderLogin();
+                            break;
+                        case 'dashboard':
+                            app.innerHTML = renderDashboard();
+                            break;
+                        case 'projects':
+                            app.innerHTML = renderProjects();
+                            break;
+                        case 'analytics':
+                            app.innerHTML = renderAnalytics();
+                            break;
+                        case 'estimate-details':
+                            app.innerHTML = renderEstimateDetails();
+                            break;
+                        case 'reports':
+                            app.innerHTML = renderReports();
+                            break;
+                        case 'admin':
+                            app.innerHTML = renderAdmin();
+                            break;
+                        default:
+                            app.innerHTML = renderDashboard();
+                    }
+                }
+            } catch (error) {
+                ErrorHandler.handle(error, 'renderApp');
+            }
+        }
+
+        function renderLogin() {
             return `
-                <div class="min-h-screen bg-gray-100">
-                    ${renderEnhancedNavbar()}
-                    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-                        <!-- Welcome Section with AI Assistant -->
-                        <div class="gradient-bg rounded-lg shadow-lg p-6 mb-6 text-white">
-                            <div class="flex justify-between items-center">
+                <div class="min-h-screen flex items-center justify-center gradient-bg py-12 px-4">
+                    <div class="max-w-md w-full bg-white p-8 rounded-2xl shadow-2xl">
+                        <div class="text-center mb-8">
+                            <div class="gradient-bg rounded-full w-20 h-20 flex items-center justify-center mx-auto mb-4">
+                                <i class="fas fa-wind text-white text-4xl"></i>
+                            </div>
+                            <h2 class="text-3xl font-bold text-gray-900">DuctMaster Pro</h2>
+                            <p class="text-gray-600 mt-2">AI-Powered HVAC Estimation</p>
+                        </div>
+                        
+                        <form onsubmit="event.preventDefault(); handleLogin()">
+                            <div class="space-y-4">
                                 <div>
-                                    <h1 class="text-3xl font-bold">Welcome back, ${AppData.currentUser.firstName}! 👋</h1>
-                                    <p class="mt-2 opacity-90">Your AI assistant has analyzed ${AppData.projects.length} active projects</p>
+                                    <input id="email" type="email" required 
+                                           class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent" 
+                                           placeholder="Email address">
                                 </div>
-                                <div class="bg-white bg-opacity-20 rounded-lg p-4 text-center">
-                                    <span class="text-3xl font-bold">${aiScore}%</span>
-                                    <span class="block text-sm">AI Readiness</span>
+                                <div>
+                                    <input id="password" type="password" required 
+                                           class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-transparent" 
+                                           placeholder="Password">
                                 </div>
+                                <button type="submit" 
+                                        class="w-full gradient-bg text-white py-3 rounded-lg font-medium hover:opacity-90 transition">
+                                    Sign In
+                                </button>
                             </div>
-                        </div>
+                        </form>
 
-                        <!-- Enhanced Stats Grid -->
-                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
-                            ${renderEnhancedStat('Active Projects', activeProjects, 'fa-diagram-project', '+15%', 'border-blue-500', 'blue')}
-                            ${renderEnhancedStat('Total Value', '$' + totalValue.toLocaleString(), 'fa-dollar-sign', '+23%', 'border-green-500', 'green')}
-                            ${renderEnhancedStat('Labor Hours', Math.round(totalHours), 'fa-clock', '+8%', 'border-purple-500', 'purple')}
-                            ${renderEnhancedStat('AI Suggestions', AppData.aiSuggestions.length, 'fa-robot', '5 new', 'border-yellow-500', 'yellow')}
+                        <div class="mt-6 p-4 bg-gray-50 rounded-lg">
+                            <p class="text-sm text-center text-gray-600 mb-2 font-medium">Demo Access:</p>
+                            <p class="text-xs text-center text-gray-500">admin@ductmaster.com / admin123</p>
+                            <p class="text-xs text-center text-gray-500">estimator@precisionhvac.com / estimator123</p>
                         </div>
+                    </div>
+                </div>
+            `;
+        }
 
-                        <!-- AI Insights Panel -->
-                        <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
-                            <div class="flex items-center mb-4">
-                                <i class="fas fa-robot text-2xl text-purple-600 mr-3"></i>
-                                <h2 class="text-xl font-bold text-gray-800">AI-Powered Insights</h2>
-                                <span class="ml-3 px-2 py-1 bg-green-100 text-green-800 text-xs rounded-full">Live</span>
-                            </div>
-                            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                ${AppData.aiSuggestions.map(suggestion => `
-                                    <div class="border rounded-lg p-4 hover:shadow-lg transition ${suggestion.applied ? 'bg-green-50 border-green-200' : ''}">
-                                        <div class="flex justify-between items-start">
-                                            <span class="text-sm font-medium ${suggestion.applied ? 'text-green-600' : 'text-blue-600'}">
-                                                ${suggestion.type.toUpperCase()}
-                                            </span>
-                                            <span class="text-xs bg-gray-100 px-2 py-1 rounded">
-                                                ${Math.round(suggestion.confidence * 100)}% confidence
-                                            </span>
-                                        </div>
-                                        <p class="text-gray-700 mt-2">${suggestion.suggestion}</p>
-                                        ${!suggestion.applied ? `
-                                            <button onclick="applyAISuggestion('${suggestion.id}')" 
-                                                    class="mt-3 text-sm text-blue-600 hover:text-blue-800">
-                                                Apply Suggestion <i class="fas fa-arrow-right ml-1"></i>
-                                            </button>
-                                        ` : `
-                                            <span class="mt-3 text-sm text-green-600 block">
-                                                <i class="fas fa-check-circle mr-1"></i> Applied
-                                            </span>
-                                        `}
-                                    </div>
-                                `).join('')}
-                            </div>
-                        </div>
-
-                        <!-- Charts Row -->
-                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-                            <div class="bg-white shadow-lg rounded-lg p-6">
-                                <h3 class="text-lg font-bold text-gray-800 mb-4">Project Pipeline</h3>
-                                <canvas id="pipelineChart" height="200"></canvas>
-                            </div>
-                            <div class="bg-white shadow-lg rounded-lg p-6">
-                                <h3 class="text-lg font-bold text-gray-800 mb-4">Cost Breakdown by Project</h3>
-                                <canvas id="costBreakdownChart" height="200"></canvas>
-                            </div>
-                        </div>
-
-                        <!-- Recent Activity & Quick Actions -->
-                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                            <div class="lg:col-span-2 bg-white shadow-lg rounded-lg p-6">
-                                <h3 class="text-lg font-bold text-gray-800 mb-4">Recent Activity</h3>
-                                <div class="space-y-4">
-                                    ${AppData.recentActivities.map(activity => `
-                                        <div class="flex items-center p-3 hover:bg-gray-50 rounded-lg">
-                                            <div class="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600">
-                                                <i class="fas ${activity.icon}"></i>
-                                            </div>
-                                            <div class="ml-3 flex-1">
-                                                <p class="text-sm">
-                                                    <span class="font-medium">${activity.user}</span>
-                                                    <span class="text-gray-600"> ${activity.action}</span>
-                                                    <span class="text-gray-500"> in ${activity.project}</span>
-                                                </p>
-                                                <p class="text-xs text-gray-400">${activity.time}</p>
-                                            </div>
-                                        </div>
-                                    `).join('')}
+        function renderNavbar() {
+            return `
+                <nav class="bg-white shadow-lg sticky top-0 z-50">
+                    <div class="max-w-7xl mx-auto px-4">
+                        <div class="flex justify-between h-16">
+                            <div class="flex items-center">
+                                <div class="gradient-bg rounded-lg p-2 mr-3">
+                                    <i class="fas fa-wind text-white text-xl"></i>
+                                </div>
+                                <span class="font-bold text-xl text-gray-800">DuctMaster</span>
+                                <span class="ml-1 text-sm text-purple-600 font-medium">Pro</span>
+                                
+                                <div class="ml-8 flex space-x-1">
+                                    ${renderNavLink('Dashboard', 'dashboard', 'fa-chart-pie')}
+                                    ${renderNavLink('Projects', 'projects', 'fa-folder')}
+                                    ${renderNavLink('Analytics', 'analytics', 'fa-chart-line')}
+                                    ${renderNavLink('Reports', 'reports', 'fa-file-alt')}
+                                    ${AppData.currentUser?.role === 'admin' ? renderNavLink('Admin', 'admin', 'fa-gear') : ''}
                                 </div>
                             </div>
                             
-                            <div class="bg-white shadow-lg rounded-lg p-6">
-                                <h3 class="text-lg font-bold text-gray-800 mb-4">Quick Actions</h3>
-                                <div class="space-y-3">
-                                    <button onclick="navigateTo('create-estimate')" 
-                                            class="w-full text-left px-4 py-3 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 transition flex items-center">
-                                        <i class="fas fa-plus-circle mr-3 text-xl"></i>
-                                        <div>
-                                            <span class="font-medium">New Estimate</span>
-                                            <p class="text-xs text-blue-600">Create from scratch</p>
-                                        </div>
-                                    </button>
-                                    <button onclick="navigateTo('templates')" 
-                                            class="w-full text-left px-4 py-3 bg-purple-50 text-purple-700 rounded-lg hover:bg-purple-100 transition flex items-center">
-                                        <i class="fas fa-copy mr-3 text-xl"></i>
-                                        <div>
-                                            <span class="font-medium">Use Template</span>
-                                            <p class="text-xs text-purple-600">Start from saved template</p>
-                                        </div>
-                                    </button>
-                                    <button onclick="navigateTo('ai-assistant')" 
-                                            class="w-full text-left px-4 py-3 bg-green-50 text-green-700 rounded-lg hover:bg-green-100 transition flex items-center">
-                                        <i class="fas fa-robot mr-3 text-xl"></i>
-                                        <div>
-                                            <span class="font-medium">AI Assistant</span>
-                                            <p class="text-xs text-green-600">Get smart suggestions</p>
-                                        </div>
-                                    </button>
-                                    <button onclick="navigateTo('analytics')" 
-                                            class="w-full text-left px-4 py-3 bg-yellow-50 text-yellow-700 rounded-lg hover:bg-yellow-100 transition flex items-center">
-                                        <i class="fas fa-chart-line mr-3 text-xl"></i>
-                                        <div>
-                                            <span class="font-medium">Analytics</span>
-                                            <p class="text-xs text-yellow-600">View performance metrics</p>
-                                        </div>
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        function renderEnhancedStat(title, value, icon, change, borderColor, color) {
-            const colors = {
-                blue: { bg: 'bg-blue-100', text: 'text-blue-600' },
-                green: { bg: 'bg-green-100', text: 'text-green-600' },
-                purple: { bg: 'bg-purple-100', text: 'text-purple-600' },
-                yellow: { bg: 'bg-yellow-100', text: 'text-yellow-600' }
-            };
-            
-            return `
-                <div class="bg-white overflow-hidden shadow-lg rounded-lg card-hover">
-                    <div class="p-5">
-                        <div class="flex items-center">
-                            <div class="flex-shrink-0 ${colors[color].bg} rounded-lg p-3">
-                                <i class="fas ${icon} ${colors[color].text} text-xl"></i>
-                            </div>
-                            <div class="ml-5 w-0 flex-1">
-                                <dl>
-                                    <dt class="text-sm font-medium text-gray-500 truncate">${title}</dt>
-                                    <dd class="text-2xl font-bold text-gray-900">${value}</dd>
-                                </dl>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="bg-gray-50 px-5 py-3">
-                        <div class="text-sm">
-                            <span class="text-green-600 font-medium">${change}</span>
-                            <span class="text-gray-500"> vs last month</span>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        function renderEnhancedNavbar() {
-            return `
-                <nav class="bg-white shadow-lg sticky top-0 z-50">
-                    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                        <div class="flex justify-between h-16">
-                            <div class="flex items-center">
-                                <div class="flex-shrink-0 flex items-center">
-                                    <div class="gradient-bg rounded-lg p-2">
-                                        <i class="fas fa-wind text-white text-2xl"></i>
-                                    </div>
-                                    <span class="ml-3 font-bold text-xl text-gray-800">DuctMaster</span>
-                                    <span class="ml-1 text-sm text-purple-600 font-medium">Pro</span>
-                                </div>
-                                <div class="hidden sm:ml-8 sm:flex sm:space-x-4">
-                                    ${renderEnhancedNavLink('Dashboard', 'dashboard', 'fa-chart-pie')}
-                                    ${renderEnhancedNavLink('Projects', 'projects', 'fa-folder')}
-                                    ${renderEnhancedNavLink('Analytics', 'analytics', 'fa-chart-line')}
-                                    ${renderEnhancedNavLink('Templates', 'templates', 'fa-copy')}
-                                    ${AppData.currentUser.role === 'admin' ? renderEnhancedNavLink('Admin', 'admin', 'fa-gear') : ''}
-                                </div>
-                            </div>
                             <div class="flex items-center space-x-4">
-                                <!-- Notifications -->
-                                <div class="relative">
-                                    <button class="text-gray-500 hover:text-gray-700 relative">
-                                        <i class="fas fa-bell text-xl"></i>
-                                        <span class="absolute -top-1 -right-1 bg-red-500 text-white text-xs rounded-full h-4 w-4 flex items-center justify-center">3</span>
+                                <div class="flex items-center space-x-3">
+                                    <img src="${AppData.currentUser?.avatar}" class="w-8 h-8 rounded-full border-2 border-purple-500">
+                                    <span class="text-sm font-medium text-gray-700 hidden md:block">
+                                        ${AppData.currentUser?.firstName} ${AppData.currentUser?.lastName}
+                                    </span>
+                                    <button onclick="logout()" class="text-gray-500 hover:text-gray-700">
+                                        <i class="fas fa-sign-out-alt"></i>
                                     </button>
-                                </div>
-                                
-                                <!-- User Menu -->
-                                <div class="relative group">
-                                    <button class="flex items-center space-x-3 focus:outline-none">
-                                        <img src="${AppData.currentUser.avatar}" class="h-8 w-8 rounded-full border-2 border-purple-500">
-                                        <div class="text-left hidden md:block">
-                                            <p class="text-sm font-medium text-gray-700">${AppData.currentUser.firstName} ${AppData.currentUser.lastName}</p>
-                                            <p class="text-xs text-gray-500">${AppData.currentUser.role}</p>
-                                        </div>
-                                        <i class="fas fa-chevron-down text-xs text-gray-500"></i>
-                                    </button>
-                                    <div class="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-xl py-2 hidden group-hover:block">
-                                        <a href="#" class="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
-                                            <i class="fas fa-user mr-2"></i> Profile
-                                        </a>
-                                        <a href="#" class="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
-                                            <i class="fas fa-cog mr-2"></i> Settings
-                                        </a>
-                                        <hr class="my-2">
-                                        <a href="#" onclick="logout()" class="block px-4 py-2 text-sm text-red-600 hover:bg-gray-100">
-                                            <i class="fas fa-sign-out-alt mr-2"></i> Logout
-                                        </a>
-                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -863,91 +697,347 @@
             `;
         }
 
-        function renderEnhancedNavLink(label, page, icon) {
+        function renderNavLink(label, page, icon) {
             const active = AppData.currentPage === page;
             return `
                 <a href="#" onclick="navigateTo('${page}')" 
-                   class="inline-flex items-center px-3 py-2 text-sm font-medium rounded-lg ${active ? 'gradient-bg text-white' : 'text-gray-700 hover:bg-gray-100'} transition">
+                   class="px-3 py-2 rounded-lg text-sm font-medium transition flex items-center
+                          ${active ? 'gradient-bg text-white' : 'text-gray-700 hover:bg-gray-100'}">
                     <i class="fas ${icon} mr-2"></i>
                     ${label}
                 </a>
             `;
         }
 
-        // ==================== NEW PAGE RENDERERS ====================
+        function renderDashboard() {
+            const activeProjects = AppData.projects.filter(p => p.status === 'active').length;
+            const totalValue = AppData.projects.reduce((sum, p) => sum + (p.totals?.grandTotal || 0), 0);
+
+            return `
+                <div class="min-h-screen bg-gray-100">
+                    ${renderNavbar()}
+                    <div class="max-w-7xl mx-auto py-6 px-4">
+                        <!-- Welcome Banner -->
+                        <div class="gradient-bg rounded-xl p-6 mb-6 text-white">
+                            <h1 class="text-2xl font-bold">Welcome back, ${AppData.currentUser?.firstName}! 👋</h1>
+                            <p class="mt-1 opacity-90">You have ${activeProjects} active projects to review</p>
+                        </div>
+
+                        <!-- Stats Grid -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+                            ${renderStat('Active Projects', activeProjects, 'fa-diagram-project', 'blue')}
+                            ${renderStat('Total Value', '$' + totalValue.toLocaleString(), 'fa-dollar-sign', 'green')}
+                            ${renderStat('AI Suggestions', AppData.aiSuggestions.length, 'fa-robot', 'purple')}
+                            ${renderStat('Team Members', AppData.users.length, 'fa-users', 'yellow')}
+                        </div>
+
+                        <!-- Charts Row - Fixed height containers -->
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+                            <div class="bg-white rounded-xl shadow-lg p-4">
+                                <h3 class="text-lg font-semibold text-gray-800 mb-3">Project Pipeline</h3>
+                                <div class="chart-container">
+                                    <canvas id="pipelineChart"></canvas>
+                                </div>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-lg p-4">
+                                <h3 class="text-lg font-semibold text-gray-800 mb-3">Cost Breakdown</h3>
+                                <div class="chart-container">
+                                    <canvas id="costBreakdownChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- AI Insights -->
+                        <div class="bg-white rounded-xl shadow-lg p-6">
+                            <div class="flex items-center mb-4">
+                                <i class="fas fa-robot text-2xl text-purple-600 mr-3"></i>
+                                <h2 class="text-xl font-bold text-gray-800">AI Insights</h2>
+                            </div>
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                ${AppData.aiSuggestions.map(s => `
+                                    <div class="border rounded-lg p-4 hover:shadow-md transition">
+                                        <span class="text-xs font-medium text-purple-600 uppercase">${s.type}</span>
+                                        <p class="text-gray-700 mt-2 text-sm">${s.suggestion}</p>
+                                        <div class="mt-3 flex justify-between items-center">
+                                            <span class="text-xs text-gray-500">${Math.round(s.confidence * 100)}% confidence</span>
+                                            ${!s.applied ? `
+                                                <button onclick="applySuggestion('${s.id}')" 
+                                                        class="text-xs text-blue-600 hover:text-blue-800">
+                                                    Apply <i class="fas fa-arrow-right ml-1"></i>
+                                                </button>
+                                            ` : `
+                                                <span class="text-xs text-green-600"><i class="fas fa-check-circle"></i> Applied</span>
+                                            `}
+                                        </div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderStat(title, value, icon, color) {
+            const colors = {
+                blue: { bg: 'bg-blue-100', text: 'text-blue-600', border: 'border-blue-500' },
+                green: { bg: 'bg-green-100', text: 'text-green-600', border: 'border-green-500' },
+                purple: { bg: 'bg-purple-100', text: 'text-purple-600', border: 'border-purple-500' },
+                yellow: { bg: 'bg-yellow-100', text: 'text-yellow-600', border: 'border-yellow-500' }
+            };
+            
+            return `
+                <div class="bg-white rounded-xl shadow-lg p-6 card-hover stat-card ${colors[color].border}">
+                    <div class="flex items-center">
+                        <div class="${colors[color].bg} rounded-lg p-3">
+                            <i class="fas ${icon} ${colors[color].text} text-xl"></i>
+                        </div>
+                        <div class="ml-4">
+                            <p class="text-sm font-medium text-gray-500">${title}</p>
+                            <p class="text-2xl font-bold text-gray-900">${value}</p>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderProjects() {
+            return `
+                <div class="min-h-screen bg-gray-100">
+                    ${renderNavbar()}
+                    <div class="max-w-7xl mx-auto py-6 px-4">
+                        <div class="flex justify-between items-center mb-6">
+                            <h1 class="text-3xl font-bold text-gray-900">Projects</h1>
+                            <button class="gradient-bg text-white px-4 py-2 rounded-lg hover:opacity-90 transition">
+                                <i class="fas fa-plus mr-2"></i>New Project
+                            </button>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                            ${AppData.projects.map(p => `
+                                <div class="bg-white rounded-xl shadow-lg overflow-hidden card-hover">
+                                    <div class="h-2 ${p.priority === 'critical' ? 'bg-red-500' : 'bg-yellow-500'}"></div>
+                                    <div class="p-6">
+                                        <div class="flex justify-between items-start mb-4">
+                                            <h3 class="text-lg font-bold text-gray-900">${p.name}</h3>
+                                            <span class="px-2 py-1 text-xs rounded-full ${p.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}">
+                                                ${p.status}
+                                            </span>
+                                        </div>
+                                        <p class="text-sm text-gray-600 mb-2"><i class="fas fa-building mr-2"></i>${p.client}</p>
+                                        <p class="text-sm text-gray-600 mb-4"><i class="fas fa-map-marker-alt mr-2"></i>${p.location}</p>
+                                        <div class="flex justify-between items-center mb-4">
+                                            <span class="text-2xl font-bold text-purple-600">
+                                                $${(p.totals?.grandTotal || 0).toLocaleString()}
+                                            </span>
+                                            <span class="text-xs text-gray-500">AI: ${p.aiReadiness}%</span>
+                                        </div>
+                                        <div class="flex space-x-2">
+                                            <button onclick="viewProject('${p.id}')" 
+                                                    class="flex-1 bg-blue-50 text-blue-600 px-3 py-2 rounded hover:bg-blue-100 transition">
+                                                View
+                                            </button>
+                                            <button onclick="generatePDF('${p.id}')" 
+                                                    class="flex-1 bg-green-50 text-green-600 px-3 py-2 rounded hover:bg-green-100 transition">
+                                                PDF
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
         function renderAnalytics() {
             return `
                 <div class="min-h-screen bg-gray-100">
-                    ${renderEnhancedNavbar()}
-                    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-                        <div class="px-4 py-6 sm:px-0">
-                            <h1 class="text-3xl font-bold text-gray-900 mb-6">Analytics Dashboard</h1>
+                    ${renderNavbar()}
+                    <div class="max-w-7xl mx-auto py-6 px-4">
+                        <h1 class="text-3xl font-bold text-gray-900 mb-6">Analytics</h1>
+                        
+                        <!-- Metrics -->
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
+                            <div class="bg-white rounded-xl shadow-lg p-6">
+                                <p class="text-sm text-gray-500">Average Project Value</p>
+                                <p class="text-3xl font-bold text-blue-600">
+                                    $${Math.round(AppData.projects.reduce((sum, p) => sum + (p.totals?.grandTotal || 0), 0) / AppData.projects.length).toLocaleString()}
+                                </p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-lg p-6">
+                                <p class="text-sm text-gray-500">Total Labor Hours</p>
+                                <p class="text-3xl font-bold text-green-600">
+                                    ${Math.round(AppData.projects.reduce((sum, p) => sum + (p.totals?.laborCost || 0) / 85, 0))} hrs
+                                </p>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-lg p-6">
+                                <p class="text-sm text-gray-500">AI Accuracy</p>
+                                <p class="text-3xl font-bold text-purple-600">94%</p>
+                            </div>
+                        </div>
+
+                        <!-- Charts -->
+                        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                            <div class="bg-white rounded-xl shadow-lg p-4">
+                                <h3 class="text-lg font-semibold mb-3">Monthly Performance</h3>
+                                <div class="chart-container">
+                                    <canvas id="monthlyChart"></canvas>
+                                </div>
+                            </div>
+                            <div class="bg-white rounded-xl shadow-lg p-4">
+                                <h3 class="text-lg font-semibold mb-3">Cost Drivers</h3>
+                                <div class="chart-container">
+                                    <canvas id="costDriversChart"></canvas>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderEstimateDetails() {
+            const project = AppData.currentProject;
+            if (!project) return '<div>Project not found</div>';
+
+            return `
+                <div class="min-h-screen bg-gray-100">
+                    ${renderNavbar()}
+                    <div class="max-w-7xl mx-auto py-6 px-4">
+                        <div class="bg-white rounded-xl shadow-lg p-6">
+                            <h1 class="text-3xl font-bold text-gray-900 mb-4">${project.name}</h1>
                             
-                            <!-- Performance Metrics -->
-                            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-                                <div class="bg-white shadow-lg rounded-lg p-6">
-                                    <h3 class="text-lg font-semibold mb-2">Average Project Value</h3>
-                                    <p class="text-3xl font-bold text-blue-600">
-                                        $${Math.round(AppData.projects.reduce((sum, p) => sum + (p.totals?.grandTotal || 0), 0) / AppData.projects.length).toLocaleString()}
-                                    </p>
-                                    <p class="text-sm text-green-600 mt-2"><i class="fas fa-arrow-up"></i> 12% vs last quarter</p>
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div>
+                                    <p class="text-gray-600 mb-2"><span class="font-medium">Client:</span> ${project.client}</p>
+                                    <p class="text-gray-600 mb-2"><span class="font-medium">Location:</span> ${project.location}</p>
+                                    <p class="text-gray-600"><span class="font-medium">Estimator:</span> ${project.estimator}</p>
                                 </div>
-                                <div class="bg-white shadow-lg rounded-lg p-6">
-                                    <h3 class="text-lg font-semibold mb-2">Labor Efficiency</h3>
-                                    <p class="text-3xl font-bold text-green-600">
-                                        $${Math.round(AppData.projects.reduce((sum, p) => sum + (p.totals?.efficiency || 0), 0) / AppData.projects.length)}/hr
+                                <div>
+                                    <p class="text-gray-600 mb-2"><span class="font-medium">Date:</span> ${project.date}</p>
+                                    <p class="text-gray-600"><span class="font-medium">Status:</span> 
+                                        <span class="px-2 py-1 text-xs rounded-full ${project.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}">
+                                            ${project.status}
+                                        </span>
                                     </p>
-                                    <p class="text-sm text-green-600 mt-2">Above industry average</p>
-                                </div>
-                                <div class="bg-white shadow-lg rounded-lg p-6">
-                                    <h3 class="text-lg font-semibold mb-2">AI Accuracy</h3>
-                                    <p class="text-3xl font-bold text-purple-600">94%</p>
-                                    <p class="text-sm text-gray-600 mt-2">Based on 156 predictions</p>
                                 </div>
                             </div>
 
-                            <!-- Charts Row -->
-                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-                                <div class="bg-white shadow-lg rounded-lg p-6">
-                                    <h3 class="text-lg font-semibold mb-4">Monthly Performance</h3>
-                                    <canvas id="monthlyChart" height="200"></canvas>
+                            <hr class="my-6">
+
+                            <h2 class="text-xl font-bold mb-4">Cost Summary</h2>
+                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                <div class="bg-gray-50 p-4 rounded-lg">
+                                    <p class="text-sm text-gray-500">Material Cost</p>
+                                    <p class="text-2xl font-bold text-gray-900">$${project.totals?.materialCost?.toLocaleString()}</p>
                                 </div>
-                                <div class="bg-white shadow-lg rounded-lg p-6">
-                                    <h3 class="text-lg font-semibold mb-4">Cost Drivers</h3>
-                                    <canvas id="costDriversChart" height="200"></canvas>
+                                <div class="bg-gray-50 p-4 rounded-lg">
+                                    <p class="text-sm text-gray-500">Labor Cost</p>
+                                    <p class="text-2xl font-bold text-gray-900">$${project.totals?.laborCost?.toLocaleString()}</p>
+                                </div>
+                                <div class="bg-gray-50 p-4 rounded-lg">
+                                    <p class="text-sm text-gray-500">Overhead</p>
+                                    <p class="text-2xl font-bold text-gray-900">$${project.totals?.overhead?.toLocaleString()}</p>
+                                </div>
+                                <div class="bg-purple-50 p-4 rounded-lg">
+                                    <p class="text-sm text-purple-600">Grand Total</p>
+                                    <p class="text-2xl font-bold text-purple-900">$${project.totals?.grandTotal?.toLocaleString()}</p>
                                 </div>
                             </div>
 
-                            <!-- Efficiency Table -->
-                            <div class="bg-white shadow-lg rounded-lg p-6">
-                                <h3 class="text-lg font-semibold mb-4">Project Efficiency Rankings</h3>
-                                <table class="min-w-full">
+                            <div class="mt-6 flex space-x-3">
+                                <button onclick="generatePDF('${project.id}')" 
+                                        class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition">
+                                    <i class="fas fa-file-pdf mr-2"></i>Export PDF
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderReports() {
+            return `
+                <div class="min-h-screen bg-gray-100">
+                    ${renderNavbar()}
+                    <div class="max-w-7xl mx-auto py-6 px-4">
+                        <h1 class="text-3xl font-bold text-gray-900 mb-6">Reports</h1>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                            ${AppData.projects.map(p => `
+                                <div class="bg-white rounded-xl shadow-lg p-6 card-hover">
+                                    <h3 class="text-lg font-bold text-gray-900 mb-2">${p.name}</h3>
+                                    <p class="text-sm text-gray-600 mb-4">${p.client}</p>
+                                    <div class="flex justify-between items-center mb-4">
+                                        <span class="text-2xl font-bold text-purple-600">
+                                            $${(p.totals?.grandTotal || 0).toLocaleString()}
+                                        </span>
+                                    </div>
+                                    <div class="flex space-x-2">
+                                        <button onclick="generatePDF('${p.id}')" 
+                                                class="flex-1 bg-green-600 text-white px-3 py-2 rounded hover:bg-green-700">
+                                            PDF
+                                        </button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderAdmin() {
+            if (AppData.currentUser?.role !== 'admin') {
+                return '<div class="p-8 text-center text-red-600">Access Denied</div>';
+            }
+
+            return `
+                <div class="min-h-screen bg-gray-100">
+                    ${renderNavbar()}
+                    <div class="max-w-7xl mx-auto py-6 px-4">
+                        <h1 class="text-3xl font-bold text-gray-900 mb-6">Admin Panel</h1>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <!-- Materials -->
+                            <div class="bg-white rounded-xl shadow-lg p-6">
+                                <h2 class="text-lg font-bold mb-4">Materials</h2>
+                                <table class="w-full">
                                     <thead>
                                         <tr class="border-b">
-                                            <th class="text-left py-2">Project</th>
-                                            <th class="text-left py-2">Efficiency ($/hr)</th>
-                                            <th class="text-left py-2">AI Score</th>
-                                            <th class="text-left py-2">Status</th>
+                                            <th class="text-left py-2">Name</th>
+                                            <th class="text-left py-2">Cost/lb</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        ${AppData.projects.map(p => `
-                                            <tr class="border-b hover:bg-gray-50">
-                                                <td class="py-2">${p.name}</td>
-                                                <td class="py-2">$${p.totals?.efficiency || 0}/hr</td>
-                                                <td class="py-2">
-                                                    <div class="flex items-center">
-                                                        <span class="mr-2">${Math.round(p.aiReadiness)}%</span>
-                                                        <div class="w-16 bg-gray-200 rounded-full h-2">
-                                                            <div class="bg-purple-600 h-2 rounded-full" style="width: ${p.aiReadiness}%"></div>
-                                                        </div>
-                                                    </div>
-                                                </td>
-                                                <td class="py-2">
-                                                    <span class="px-2 py-1 text-xs rounded-full ${p.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}">
-                                                        ${p.status}
-                                                    </span>
-                                                </td>
+                                        ${AppData.materials.map(m => `
+                                            <tr class="border-b">
+                                                <td class="py-2">${m.name}</td>
+                                                <td class="py-2">$${m.baseCost}</td>
+                                            </tr>
+                                        `).join('')}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <!-- Labor Factors -->
+                            <div class="bg-white rounded-xl shadow-lg p-6">
+                                <h2 class="text-lg font-bold mb-4">Calculation Rules</h2>
+                                <table class="w-full">
+                                    <thead>
+                                        <tr class="border-b">
+                                            <th class="text-left py-2">Factor</th>
+                                            <th class="text-left py-2">Value</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${AppData.laborFactors.map(f => `
+                                            <tr class="border-b">
+                                                <td class="py-2">${f.name.replace(/_/g, ' ')}</td>
+                                                <td class="py-2">${f.value} ${f.unit}</td>
                                             </tr>
                                         `).join('')}
                                     </tbody>
@@ -959,661 +1049,54 @@
             `;
         }
 
-        // ==================== EVENT HANDLERS ====================
-        window.handleLogin = function() {
-            const email = document.getElementById('email').value;
-            const password = document.getElementById('password').value;
+        // ==================== UTILITY FUNCTIONS ====================
+        window.applySuggestion = function(id) {
+            try {
+                const suggestion = AppData.aiSuggestions.find(s => s.id === id);
+                if (suggestion) {
+                    suggestion.applied = true;
+                    renderApp();
+                    ErrorHandler.showNotification('Suggestion applied successfully', 'success');
+                }
+            } catch (error) {
+                ErrorHandler.handle(error, 'applySuggestion');
+            }
+        };
+
+        window.generatePDF = function(projectId) {
+            try {
+                const project = AppData.projects.find(p => p.id === projectId);
+                if (project) {
+                    generatePDF(project);
+                }
+            } catch (error) {
+                ErrorHandler.handle(error, 'generatePDF');
+            }
+        };
+
+        // ==================== INITIALIZATION ====================
+        try {
+            initializeData();
             
-            const user = AppData.users.find(u => u.email === email && u.password === password);
-            if (user) {
-                AppData.currentUser = { ...user };
-                delete AppData.currentUser.password;
-                AppData.currentPage = 'dashboard';
-                renderApp();
-                showNotification('Welcome to DuctMaster Pro!', 'success');
-                setTimeout(initEnhancedCharts, 100);
-            } else {
-                showNotification('Invalid credentials', 'error');
-            }
-        };
-
-        window.applyAISuggestion = function(suggestionId) {
-            const suggestion = AppData.aiSuggestions.find(s => s.id === suggestionId);
-            if (suggestion) {
-                suggestion.applied = true;
-                showNotification('AI suggestion applied successfully!', 'success');
-                renderApp();
-            }
-        };
-
-        window.navigateTo = function(page) {
-            AppData.currentPage = page;
-            AppData.currentProject = null;
-            AppData.calculationResult = null;
+            // Global functions
+            window.handleLogin = handleLogin;
+            window.logout = logout;
+            window.navigateTo = navigateTo;
+            window.viewProject = viewProject;
+            
+            // Initial render
             renderApp();
-            
-            if (page === 'dashboard' || page === 'analytics') {
-                setTimeout(initEnhancedCharts, 100);
-            }
-        };
-
-        window.viewProject = function(projectId) {
-            AppData.currentProject = AppData.projects.find(p => p.id === projectId);
-            AppData.currentPage = 'estimate-details';
-            renderApp();
-        };
-
-        window.generateReportPDF = function(projectId) {
-            const project = AppData.projects.find(p => p.id === projectId);
-            if (project) {
-                generateEnhancedPDF(project);
-            }
-        };
-
-        window.showNotification = function(message, type) {
-            // Create toast notification
-            const toast = document.createElement('div');
-            toast.className = `fixed top-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white ${type === 'success' ? 'bg-green-500' : 'bg-red-500'} z-50 animate-bounce`;
-            toast.innerHTML = message;
-            document.body.appendChild(toast);
-            setTimeout(() => toast.remove(), 3000);
-        };
-
-        function initEnhancedCharts() {
-            // Pipeline Chart
-            const pipelineCtx = document.getElementById('pipelineChart')?.getContext('2d');
-            if (pipelineCtx) {
-                new Chart(pipelineCtx, {
-                    type: 'line',
-                    data: {
-                        labels: ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Week 5', 'Week 6'],
-                        datasets: [{
-                            label: 'Estimates Created',
-                            data: [4, 6, 8, 7, 12, 9],
-                            borderColor: '#667eea',
-                            backgroundColor: 'rgba(102, 126, 234, 0.1)',
-                            tension: 0.4,
-                            fill: true
-                        }, {
-                            label: 'Projects Won',
-                            data: [2, 3, 5, 4, 8, 6],
-                            borderColor: '#48bb78',
-                            backgroundColor: 'rgba(72, 187, 120, 0.1)',
-                            tension: 0.4,
-                            fill: true
-                        }]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        plugins: {
-                            legend: { position: 'bottom' }
-                        }
-                    }
-                });
-            }
-
-            // Cost Breakdown Chart
-            const costCtx = document.getElementById('costBreakdownChart')?.getContext('2d');
-            if (costCtx) {
-                new Chart(costCtx, {
-                    type: 'doughnut',
-                    data: {
-                        labels: ['Materials', 'Labor', 'Equipment', 'Overhead'],
-                        datasets: [{
-                            data: [45, 30, 15, 10],
-                            backgroundColor: ['#667eea', '#48bb78', '#f6ad55', '#9f7aea'],
-                            borderWidth: 0
-                        }]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        plugins: {
-                            legend: { position: 'bottom' }
-                        }
-                    }
-                });
-            }
-
-            // Monthly Chart for Analytics
-            const monthlyCtx = document.getElementById('monthlyChart')?.getContext('2d');
-            if (monthlyCtx) {
-                new Chart(monthlyCtx, {
-                    type: 'bar',
-                    data: {
-                        labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'],
-                        datasets: [{
-                            label: 'Revenue',
-                            data: [65000, 72000, 85000, 79000, 95000, 102000],
-                            backgroundColor: '#667eea'
-                        }]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false
-                    }
-                });
-            }
-
-            // Cost Drivers Chart
-            const driversCtx = document.getElementById('costDriversChart')?.getContext('2d');
-            if (driversCtx) {
-                new Chart(driversCtx, {
-                    type: 'radar',
-                    data: {
-                        labels: ['Materials', 'Labor', 'Equipment', 'Logistics', 'Overhead', 'Compliance'],
-                        datasets: [{
-                            label: 'Cost Impact',
-                            data: [85, 92, 45, 38, 55, 42],
-                            backgroundColor: 'rgba(102, 126, 234, 0.2)',
-                            borderColor: '#667eea',
-                            pointBackgroundColor: '#667eea'
-                        }]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false
-                    }
-                });
-            }
-        }
-
-        // ==================== MAIN RENDER FUNCTION ====================
-        function renderApp() {
-            const app = document.getElementById('app');
-            
-            if (!AppData.currentUser) {
-                app.innerHTML = renderLogin();
-                return;
-            }
-
-            switch(AppData.currentPage) {
-                case 'login':
-                    app.innerHTML = renderLogin();
-                    break;
-                case 'dashboard':
-                    app.innerHTML = renderEnhancedDashboard();
-                    break;
-                case 'projects':
-                    app.innerHTML = renderProjectList();
-                    break;
-                case 'analytics':
-                    app.innerHTML = renderAnalytics();
-                    break;
-                case 'create-estimate':
-                case 'edit-estimate':
-                    app.innerHTML = renderCreateEstimate();
-                    break;
-                case 'estimate-details':
-                    app.innerHTML = renderEstimateDetails();
-                    break;
-                case 'reports':
-                    app.innerHTML = renderReports();
-                    break;
-                case 'templates':
-                    app.innerHTML = renderTemplates();
-                    break;
-                case 'admin':
-                    app.innerHTML = renderAdmin();
-                    break;
-                default:
-                    app.innerHTML = renderEnhancedDashboard();
-            }
-        }
-
-        function renderLogin() {
-            return `
-                <div class="min-h-screen flex items-center justify-center gradient-bg py-12 px-4 sm:px-6 lg:px-8">
-                    <div class="max-w-md w-full space-y-8 bg-white p-10 rounded-2xl shadow-2xl">
-                        <div>
-                            <div class="flex justify-center">
-                                <div class="gradient-bg rounded-full p-4">
-                                    <i class="fas fa-wind text-white text-5xl"></i>
-                                </div>
-                            </div>
-                            <h2 class="mt-6 text-center text-3xl font-extrabold text-gray-900">
-                                DuctMaster Pro
-                            </h2>
-                            <p class="mt-2 text-center text-sm text-gray-600">
-                                AI-Powered HVAC Estimation Platform
-                            </p>
-                        </div>
-                        <form class="mt-8 space-y-6" onsubmit="event.preventDefault(); handleLogin()">
-                            <div class="rounded-md shadow-sm -space-y-px">
-                                <div>
-                                    <input id="email" name="email" type="email" required 
-                                           class="appearance-none rounded-none relative block w-full px-3 py-3 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-t-md focus:outline-none focus:ring-purple-500 focus:border-purple-500 focus:z-10 sm:text-sm" 
-                                           placeholder="Email address">
-                                </div>
-                                <div>
-                                    <input id="password" name="password" type="password" required 
-                                           class="appearance-none rounded-none relative block w-full px-3 py-3 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-b-md focus:outline-none focus:ring-purple-500 focus:border-purple-500 focus:z-10 sm:text-sm" 
-                                           placeholder="Password">
-                                </div>
-                            </div>
-
-                            <div>
-                                <button type="submit" 
-                                        class="group relative w-full flex justify-center py-3 px-4 border border-transparent text-sm font-medium rounded-md text-white gradient-bg hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500">
-                                    Sign in
-                                </button>
-                            </div>
-
-                            <div class="text-sm text-gray-600 text-center bg-gray-50 p-4 rounded-lg">
-                                <p class="font-medium mb-2">Demo Access:</p>
-                                <p class="font-mono text-xs">admin@ductmaster.com / admin123</p>
-                                <p class="font-mono text-xs">estimator@precisionhvac.com / estimator123</p>
-                            </div>
-                        </form>
+        } catch (error) {
+            ErrorHandler.handle(error, 'initialization');
+            document.getElementById('app').innerHTML = `
+                <div class="min-h-screen flex items-center justify-center">
+                    <div class="bg-red-50 p-8 rounded-lg text-red-600">
+                        <h2 class="text-xl font-bold mb-2">Initialization Error</h2>
+                        <p>Please refresh the page to try again.</p>
                     </div>
                 </div>
             `;
         }
-
-        function renderProjectList() {
-            return `
-                <div class="min-h-screen bg-gray-100">
-                    ${renderEnhancedNavbar()}
-                    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-                        <div class="px-4 py-6 sm:px-0">
-                            <div class="flex justify-between items-center mb-6">
-                                <h1 class="text-3xl font-bold text-gray-900">Projects</h1>
-                                <button onclick="navigateTo('create-estimate')" 
-                                        class="gradient-bg text-white px-4 py-2 rounded-lg hover:opacity-90 transition flex items-center">
-                                    <i class="fas fa-plus mr-2"></i>
-                                    New Project
-                                </button>
-                            </div>
-
-                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                ${AppData.projects.map(project => `
-                                    <div class="bg-white rounded-lg shadow-lg overflow-hidden card-hover">
-                                        <div class="h-2 ${project.priority === 'critical' ? 'bg-red-500' : project.priority === 'high' ? 'bg-yellow-500' : 'bg-green-500'}"></div>
-                                        <div class="p-6">
-                                            <div class="flex justify-between items-start mb-4">
-                                                <h3 class="text-lg font-bold text-gray-900">${project.name}</h3>
-                                                <span class="px-2 py-1 text-xs rounded-full ${project.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}">
-                                                    ${project.status}
-                                                </span>
-                                            </div>
-                                            <p class="text-sm text-gray-600 mb-2"><i class="fas fa-building mr-2"></i>${project.client}</p>
-                                            <p class="text-sm text-gray-600 mb-4"><i class="fas fa-map-marker-alt mr-2"></i>${project.location}</p>
-                                            
-                                            <div class="flex justify-between items-center mb-4">
-                                                <span class="text-2xl font-bold text-purple-600">
-                                                    $${(project.totals?.grandTotal || 0).toLocaleString()}
-                                                </span>
-                                                <div class="flex items-center">
-                                                    <span class="text-xs text-gray-500 mr-2">AI Score</span>
-                                                    <div class="w-16 bg-gray-200 rounded-full h-2">
-                                                        <div class="bg-purple-600 h-2 rounded-full" style="width: ${project.aiReadiness}%"></div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            
-                                            <div class="flex justify-between text-sm text-gray-500 mb-4">
-                                                <span><i class="far fa-calendar mr-1"></i>${project.date}</span>
-                                                <span><i class="far fa-user mr-1"></i>${project.estimator}</span>
-                                            </div>
-                                            
-                                            <div class="flex space-x-2">
-                                                <button onclick="viewProject('${project.id}')" class="flex-1 bg-blue-50 text-blue-600 px-3 py-2 rounded hover:bg-blue-100 transition">
-                                                    <i class="fas fa-eye mr-1"></i> View
-                                                </button>
-                                                <button onclick="generateReportPDF('${project.id}')" class="flex-1 bg-green-50 text-green-600 px-3 py-2 rounded hover:bg-green-100 transition">
-                                                    <i class="fas fa-file-pdf mr-1"></i> PDF
-                                                </button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                `).join('')}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        function renderTemplates() {
-            return `
-                <div class="min-h-screen bg-gray-100">
-                    ${renderEnhancedNavbar()}
-                    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-                        <div class="px-4 py-6 sm:px-0">
-                            <h1 class="text-3xl font-bold text-gray-900 mb-6">Project Templates</h1>
-                            
-                            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                <div class="bg-white rounded-lg shadow-lg p-6 card-hover">
-                                    <div class="text-center mb-4">
-                                        <i class="fas fa-hospital text-4xl text-blue-600 mb-2"></i>
-                                        <h3 class="text-lg font-bold">Hospital HVAC</h3>
-                                    </div>
-                                    <p class="text-sm text-gray-600 mb-4">Complete hospital HVAC system with OR requirements</p>
-                                    <div class="flex justify-between text-sm text-gray-500 mb-4">
-                                        <span>Avg. Value: $245k</span>
-                                        <span>12 uses</span>
-                                    </div>
-                                    <button class="w-full gradient-bg text-white px-4 py-2 rounded-lg hover:opacity-90">
-                                        Use Template
-                                    </button>
-                                </div>
-                                
-                                <div class="bg-white rounded-lg shadow-lg p-6 card-hover">
-                                    <div class="text-center mb-4">
-                                        <i class="fas fa-building text-4xl text-green-600 mb-2"></i>
-                                        <h3 class="text-lg font-bold">Office Tower</h3>
-                                    </div>
-                                    <p class="text-sm text-gray-600 mb-4">Multi-floor office building HVAC renovation</p>
-                                    <div class="flex justify-between text-sm text-gray-500 mb-4">
-                                        <span>Avg. Value: $180k</span>
-                                        <span>8 uses</span>
-                                    </div>
-                                    <button class="w-full gradient-bg text-white px-4 py-2 rounded-lg hover:opacity-90">
-                                        Use Template
-                                    </button>
-                                </div>
-                                
-                                <div class="bg-white rounded-lg shadow-lg p-6 card-hover">
-                                    <div class="text-center mb-4">
-                                        <i class="fas fa-database text-4xl text-purple-600 mb-2"></i>
-                                        <h3 class="text-lg font-bold">Data Center</h3>
-                                    </div>
-                                    <p class="text-sm text-gray-600 mb-4">Precision cooling for server rooms</p>
-                                    <div class="flex justify-between text-sm text-gray-500 mb-4">
-                                        <span>Avg. Value: $320k</span>
-                                        <span>5 uses</span>
-                                    </div>
-                                    <button class="w-full gradient-bg text-white px-4 py-2 rounded-lg hover:opacity-90">
-                                        Use Template
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        function renderAdmin() {
-            if (AppData.currentUser.role !== 'admin') {
-                return '<div class="p-8 text-center text-red-600">Access Denied</div>';
-            }
-
-            return `
-                <div class="min-h-screen bg-gray-100">
-                    ${renderEnhancedNavbar()}
-                    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-                        <div class="px-4 py-6 sm:px-0">
-                            <h1 class="text-3xl font-bold text-gray-900 mb-6">Admin Dashboard</h1>
-                            
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                <!-- Materials Management -->
-                                <div class="bg-white rounded-lg shadow-lg p-6">
-                                    <h2 class="text-lg font-bold mb-4">Material Prices</h2>
-                                    <table class="min-w-full">
-                                        <thead>
-                                            <tr class="border-b">
-                                                <th class="text-left py-2">Material</th>
-                                                <th class="text-left py-2">Cost/lb</th>
-                                                <th class="text-left py-2">Supplier</th>
-                                                <th class="text-left py-2">Actions</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            ${AppData.materials.map(m => `
-                                                <tr class="border-b">
-                                                    <td class="py-2">${m.name}</td>
-                                                    <td class="py-2">$${m.baseCost}</td>
-                                                    <td class="py-2">${m.supplier}</td>
-                                                    <td class="py-2">
-                                                        <button class="text-blue-600 hover:text-blue-800">
-                                                            <i class="fas fa-edit"></i>
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            `).join('')}
-                                        </tbody>
-                                    </table>
-                                </div>
-
-                                <!-- Labor Factors -->
-                                <div class="bg-white rounded-lg shadow-lg p-6">
-                                    <h2 class="text-lg font-bold mb-4">Calculation Rules</h2>
-                                    <table class="min-w-full">
-                                        <thead>
-                                            <tr class="border-b">
-                                                <th class="text-left py-2">Factor</th>
-                                                <th class="text-left py-2">Value</th>
-                                                <th class="text-left py-2">Unit</th>
-                                                <th class="text-left py-2">Actions</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            ${AppData.laborFactors.slice(0, 8).map(f => `
-                                                <tr class="border-b">
-                                                    <td class="py-2">${f.name.replace(/_/g, ' ')}</td>
-                                                    <td class="py-2">${f.value}</td>
-                                                    <td class="py-2">${f.unit}</td>
-                                                    <td class="py-2">
-                                                        <button class="text-blue-600 hover:text-blue-800">
-                                                            <i class="fas fa-edit"></i>
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            `).join('')}
-                                        </tbody>
-                                    </table>
-                                </div>
-
-                                <!-- User Management -->
-                                <div class="bg-white rounded-lg shadow-lg p-6 md:col-span-2">
-                                    <h2 class="text-lg font-bold mb-4">Users</h2>
-                                    <table class="min-w-full">
-                                        <thead>
-                                            <tr class="border-b">
-                                                <th class="text-left py-2">User</th>
-                                                <th class="text-left py-2">Email</th>
-                                                <th class="text-left py-2">Role</th>
-                                                <th class="text-left py-2">Company</th>
-                                                <th class="text-left py-2">Status</th>
-                                                <th class="text-left py-2">Actions</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            ${AppData.users.map(u => `
-                                                <tr class="border-b">
-                                                    <td class="py-2 flex items-center">
-                                                        <img src="${u.avatar}" class="w-6 h-6 rounded-full mr-2">
-                                                        ${u.firstName} ${u.lastName}
-                                                    </td>
-                                                    <td class="py-2">${u.email}</td>
-                                                    <td class="py-2 capitalize">${u.role}</td>
-                                                    <td class="py-2">${u.company || 'N/A'}</td>
-                                                    <td class="py-2">
-                                                        <span class="px-2 py-1 text-xs rounded-full bg-green-100 text-green-800">Active</span>
-                                                    </td>
-                                                    <td class="py-2">
-                                                        <button class="text-red-600 hover:text-red-800">
-                                                            <i class="fas fa-ban"></i>
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            `).join('')}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        // Reuse existing render functions with enhancements
-        function renderCreateEstimate() {
-            // Enhanced version of previous create estimate with more fields
-            // (Keeping previous implementation but could be enhanced further)
-            return `<div>Create Estimate Page (Enhanced Version)</div>`;
-        }
-
-        function renderEstimateDetails() {
-            // Enhanced version with AI insights
-            const project = AppData.currentProject;
-            if (!project) return '<div>Project not found</div>';
-
-            const aiInsights = analyzeProjectForAI(project.id);
-
-            return `
-                <div class="min-h-screen bg-gray-100">
-                    ${renderEnhancedNavbar()}
-                    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-                        <div class="px-4 py-6 sm:px-0">
-                            <div class="flex justify-between items-center mb-6">
-                                <h1 class="text-3xl font-bold text-gray-900">${project.name}</h1>
-                                <div class="space-x-3">
-                                    <button onclick="generateReportPDF('${project.id}')" 
-                                            class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
-                                        <i class="fas fa-file-pdf mr-2"></i>
-                                        Export PDF
-                                    </button>
-                                </div>
-                            </div>
-
-                            <!-- AI Insights Banner -->
-                            ${aiInsights && aiInsights.length > 0 ? `
-                                <div class="bg-purple-50 border-l-4 border-purple-500 p-4 mb-6 rounded">
-                                    <div class="flex">
-                                        <div class="flex-shrink-0">
-                                            <i class="fas fa-robot text-purple-600 text-xl"></i>
-                                        </div>
-                                        <div class="ml-3">
-                                            <p class="text-sm text-purple-700 font-medium">AI Insights Available</p>
-                                            <ul class="mt-2 text-sm text-purple-600">
-                                                ${aiInsights.map(i => `<li>• ${i.suggestion}</li>`).join('')}
-                                            </ul>
-                                        </div>
-                                    </div>
-                                </div>
-                            ` : ''}
-
-                            <!-- Project Details Grid -->
-                            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                                <div class="bg-white rounded-lg shadow-lg p-6">
-                                    <h3 class="text-sm font-medium text-gray-500 mb-4">Project Overview</h3>
-                                    <p class="text-gray-700 mb-2"><span class="font-medium">Client:</span> ${project.client}</p>
-                                    <p class="text-gray-700 mb-2"><span class="font-medium">Location:</span> ${project.location}</p>
-                                    <p class="text-gray-700 mb-2"><span class="font-medium">Zone:</span> ${project.zone}</p>
-                                    <p class="text-gray-700"><span class="font-medium">Priority:</span> 
-                                        <span class="px-2 py-1 text-xs rounded-full ${project.priority === 'critical' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'}">
-                                            ${project.priority}
-                                        </span>
-                                    </p>
-                                </div>
-
-                                <div class="bg-white rounded-lg shadow-lg p-6">
-                                    <h3 class="text-sm font-medium text-gray-500 mb-4">Cost Summary</h3>
-                                    <p class="text-gray-700 mb-2"><span class="font-medium">Materials:</span> $${project.totals.materialCost.toLocaleString()}</p>
-                                    <p class="text-gray-700 mb-2"><span class="font-medium">Labor:</span> $${project.totals.laborCost.toLocaleString()}</p>
-                                    <p class="text-gray-700 mb-2"><span class="font-medium">Equipment:</span> $${project.totals.equipmentCost.toLocaleString()}</p>
-                                    <p class="text-lg font-bold text-purple-600 mt-2">Total: $${project.totals.grandTotal.toLocaleString()}</p>
-                                </div>
-
-                                <div class="bg-white rounded-lg shadow-lg p-6">
-                                    <h3 class="text-sm font-medium text-gray-500 mb-4">Timeline</h3>
-                                    <p class="text-gray-700 mb-2"><span class="font-medium">Start:</span> ${project.timeline?.start || 'N/A'}</p>
-                                    <p class="text-gray-700 mb-2"><span class="font-medium">End:</span> ${project.timeline?.end || 'N/A'}</p>
-                                    <p class="text-gray-700"><span class="font-medium">Duration:</span> ${project.timeline?.duration || 0} days</p>
-                                </div>
-                            </div>
-
-                            <!-- Rest of the details (items, fittings, etc.) -->
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        function renderReports() {
-            return `
-                <div class="min-h-screen bg-gray-100">
-                    ${renderEnhancedNavbar()}
-                    <div class="max-w-7xl mx-auto py-6 sm:px-6 lg:px-8">
-                        <div class="px-4 py-6 sm:px-0">
-                            <h1 class="text-3xl font-bold text-gray-900 mb-6">Reports</h1>
-                            
-                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                ${AppData.projects.map(project => `
-                                    <div class="bg-white rounded-lg shadow-lg p-6 card-hover">
-                                        <div class="flex items-center justify-between mb-4">
-                                            <h3 class="text-lg font-bold text-gray-900">${project.name}</h3>
-                                            <span class="px-2 py-1 text-xs rounded-full ${project.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}">
-                                                ${project.status}
-                                            </span>
-                                        </div>
-                                        <p class="text-sm text-gray-600 mb-2">${project.client}</p>
-                                        <p class="text-sm text-gray-600 mb-4">${project.location}</p>
-                                        <div class="flex justify-between items-center mb-4">
-                                            <span class="text-2xl font-bold text-purple-600">
-                                                $${(project.totals?.grandTotal || 0).toLocaleString()}
-                                            </span>
-                                            <span class="text-xs text-gray-500">AI Score: ${Math.round(project.aiReadiness)}%</span>
-                                        </div>
-                                        <div class="flex space-x-2">
-                                            <button onclick="generateReportPDF('${project.id}')" class="flex-1 bg-green-600 text-white px-3 py-2 rounded hover:bg-green-700">
-                                                <i class="fas fa-file-pdf mr-1"></i> PDF
-                                            </button>
-                                            <button onclick="generateReportCSV('${project.id}')" class="flex-1 bg-blue-600 text-white px-3 py-2 rounded hover:bg-blue-700">
-                                                <i class="fas fa-file-csv mr-1"></i> CSV
-                                            </button>
-                                        </div>
-                                    </div>
-                                `).join('')}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        window.generateReportCSV = function(projectId) {
-            const project = AppData.projects.find(p => p.id === projectId);
-            if (!project) return;
-
-            const totals = project.totals || calculateEnhancedTotals(project);
-            const rows = [
-                ['DuctMaster Pro Enhanced Report'],
-                ['Project:', project.name],
-                ['Client:', project.client],
-                ['Date:', project.date],
-                [''],
-                ['COST BREAKDOWN'],
-                ['Category', 'Amount', 'Percentage'],
-                ['Materials', totals.materialCost, totals.breakdown.materials + '%'],
-                ['Fabrication', totals.fabricationCost, Math.round(totals.fabricationCost/totals.grandTotal*100) + '%'],
-                ['Labor', totals.laborCost, totals.breakdown.labor + '%'],
-                ['Equipment', totals.equipmentCost, totals.breakdown.equipment + '%'],
-                ['Travel', totals.travelCost, Math.round(totals.travelCost/totals.grandTotal*100) + '%'],
-                ['Overhead', totals.overhead, totals.breakdown.overhead + '%'],
-                ['Profit', totals.profit, totals.breakdown.profit + '%'],
-                ['Tax', totals.tax, totals.breakdown.tax + '%'],
-                ['Insurance', totals.insurance, Math.round(totals.insurance/totals.grandTotal*100) + '%'],
-                [''],
-                ['GRAND TOTAL', totals.grandTotal, '100%']
-            ];
-
-            const csv = rows.map(row => row.join(',')).join('\n');
-            const blob = new Blob([csv], { type: 'text/csv' });
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `DuctMaster_${project.name.replace(/\s+/g, '_')}.csv`;
-            a.click();
-        };
-
-        // Initialize
-        initializeEnhancedData();
-        renderApp();
     </script>
 </body>
 </html>
